@@ -1160,6 +1160,8 @@ void         reset_midi(Kasaria *ksr);
 void         free_voice_push(Kasaria *ksr, int i);
 Instrument  *sndfont_load_instrument(Kasaria *ksr, int bank, int preset);
 int          load_font(Kasaria *ksr, SFInfo *sf, int pridx);
+void         open_soundfont_file(Kasaria * ksr);
+void         close_soundfont_file();
 
 
 // ------------- Channel FX -------------

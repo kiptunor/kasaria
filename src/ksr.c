@@ -563,8 +563,12 @@ int ksr_load_soundfont_file(Kasaria *ksr, const char *filename, KsrSoundfontOpts
     ksr->sf_filename[sizeof(ksr->sf_filename) - 1] = '\0'; // This needs to be changed for the internal midi player
     ksr->sf_loaded                                 = 1;
 
+    open_soundfont_file(ksr);
+
     log_debug("active_presets=%d", soundfont_opts.active_presets);
     load_soundfont_presets(ksr, soundfont_opts.active_presets, soundfont_opts.load_percussion_bank);
+
+    close_soundfont_file();
 
     ksr->is_soundfont_loaded = true;
     return 1;

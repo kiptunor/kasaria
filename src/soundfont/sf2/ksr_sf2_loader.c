@@ -433,6 +433,8 @@ typedef struct OverrideTiMidityData
 OVERRIDETIMIDITYDATA        otd              = { 0 };
 //static SF2SampleCacheEntry *sf2_sample_cache = NULL;
 
+SFInsts    *rec;
+
 /*----------------------------------------------------------------*/
 
 // prototypes
@@ -891,17 +893,8 @@ char *soundfont_preset_name(int bank, int preset, int keynote, const char **sndf
     return NULL;
 }
 
-Instrument *sndfont_load_instrument(Kasaria *ksr, int bank, int preset)
+void open_soundfont_file(Kasaria * ksr)
 {
-    SFInsts    *rec;
-    Instrument *inst = NULL;
-    int         pridx;
-
-    if(!ksr || !ksr->sf_loaded || !ksr->sf_info)
-        return NULL;
-
-    KSR_SET_LOG_CONTEXT(ksr);
-
     /*
      * Create the private SFInsts record.
      *
@@ -912,8 +905,28 @@ Instrument *sndfont_load_instrument(Kasaria *ksr, int bank, int preset)
     if(!rec)
     {
         log_error("SF2: failed to create soundfont record");
-        return NULL;
+        return;
     }
+    
+    rec->tf       = fopen(ksr->sf_filename, "rb");
+}
+
+void close_soundfont_file()
+{
+    close_file(rec->tf);
+    rec->tf = NULL;
+}
+
+Instrument *sndfont_load_instrument(Kasaria *ksr, int bank, int preset)
+{
+    //SFInsts    *rec;
+    Instrument *inst = NULL;
+    int         pridx;
+
+    if(!ksr || !ksr->sf_loaded || !ksr->sf_info)
+        return NULL;
+
+    KSR_SET_LOG_CONTEXT(ksr);
 
     /*
      * This is required by make_patch(), is_excluded(),
@@ -923,12 +936,13 @@ Instrument *sndfont_load_instrument(Kasaria *ksr, int bank, int preset)
 
     /*
      * Open the SF2 again for sample data.
+     * NOOO YOU DON'T FUCKING OPEN IT AGAIN FOR EACH GODAMN PRESET
      *
      * load_soundfont() has already parsed the SF2 into
      * ksr->sf_info, but load_from_file() still needs rec->tf
      * to read the actual sample data.
      */
-    rec->tf       = fopen(ksr->sf_filename, "rb");
+    //rec->tf       = fopen(ksr->sf_filename, "rb");
 
     if(!rec->tf)
     {
@@ -1029,13 +1043,15 @@ static void init_sf(Kasaria *ksr, SFInsts *rec)
 
     log_info("Init soundfonts `%s'", FILENAME_REDUCED(rec->fname));
 
-
+    // Seems like they wanted more intense file operations going on :skull:
+    /*
     if((rec->tf = open_file(ksr, rec->fname, 1, OF_VERBOSE)) == NULL)
     {
         log_error("Can't open soundfont file %s", FILENAME_REDUCED(rec->fname));
         end_soundfont(rec);
         return;
     }
+    */
 
     if(load_soundfont(&sfinfo, rec->tf))
     {
@@ -1090,7 +1106,7 @@ static void init_sf(Kasaria *ksr, SFInsts *rec)
     {
         if(!IS_URL_SEEK_SAFE(rec->tf->url))
         {
-            close_file(rec->tf);
+            close_file(rec->tf); // Don't do something stupid nasty like this
             rec->tf = NULL;
         }
     }
@@ -1160,12 +1176,15 @@ Instrument *try_load_soundfont(Kasaria *ksr, SFInsts *rec, int order, int bank, 
         if(!rec->fname)
             return NULL;
 
+        // Don't do the same bullshit again
+        /*
         if((rec->tf = open_file(ksr, rec->fname, 1, OF_VERBOSE)) == NULL)
         {
             log_error("Can't open soundfont file %s", FILENAME_REDUCED(rec->fname));
             end_soundfont(rec);
             return NULL;
         }
+        */
         // if(!opt_sf_close_each_file)
         // 	if(!IS_URL_SEEK_SAFE(rec->tf->url))
         // 		rec->tf->url = url_cache_open(rec->tf->url, 1);
@@ -1181,11 +1200,14 @@ Instrument *try_load_soundfont(Kasaria *ksr, SFInsts *rec, int order, int bank, 
     if(ip && ip->samples)
         inst = load_from_file(ksr, rec, ip);
 
+    // Prevent doing the same bullshit
+    /*
     if(opt_sf_close_each_file)
     {
         close_file(rec->tf);
         rec->tf = NULL;
     }
+    */
 
     if(inst == NULL)
     {
