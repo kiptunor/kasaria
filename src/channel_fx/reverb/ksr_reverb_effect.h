@@ -185,12 +185,13 @@ typedef struct {
 } Modulator;
 
 typedef struct {
+    DelayLine Delay[4];
+    
     // Output gain for early reflections.
     f32   Gain;
 
     // Early reflections are done with 4 delay lines.
     f32   Coeff[4];
-    DelayLine Delay[4];
     u32    Offset[4];
 
     // The gain for each output channel based on 3D panning (only for the
@@ -199,6 +200,9 @@ typedef struct {
 } EarlyDelay;
 
 typedef struct {
+    DelayLine ApDelay[4];
+    DelayLine Delay[4];
+    
     // Output gain for late reverb.
     f32   Gain;
 
@@ -214,12 +218,11 @@ typedef struct {
 
     // Late reverb has 4 parallel all-pass filters.
     f32   ApCoeff[4];
-    DelayLine ApDelay[4];
+    
     u32    ApOffset[4];
 
     // In addition to 4 cyclical delay lines.
     f32   Coeff[4];
-    DelayLine Delay[4];
     u32    Offset[4];
 
     // The cyclical delay lines are 1-pole low-pass filtered.
@@ -232,13 +235,13 @@ typedef struct {
 } LateDelay;
 
 typedef struct {
-    // Attenuation to compensate for the modal density and decay rate of
-    // the echo line.
-    f32   DensityGain;
-
     // Echo delay and all-pass lines.
     DelayLine Delay;
     DelayLine ApDelay;
+    
+    // Attenuation to compensate for the modal density and decay rate of
+    // the echo line.
+    f32   DensityGain;
 
     f32   Coeff;
     f32   ApFeedCoeff;
@@ -257,35 +260,42 @@ typedef struct {
 
 typedef struct {
     ReverbSettings settings;
+    LateDelay Late;
+    ReverbEcho Echo;
+    FilterState LpFilter;
+    FilterState HpFilter; // EAX only
+    
+    // Master effect filters
+    Modulator Mod;
+    // Initial effect delay.
+    EarlyDelay Early;
+    DelayLine Delay;
+    // Decorrelator delay line.
+    DelayLine Decorrelator;
+
+    
 
     // All delay lines are allocated as a single buffer to reduce memory
     // fragmentation and management code.
     f32  *SampleBuffer;
     u32    TotalSamples;
 
-    // Master effect filters
-    FilterState LpFilter;
-    FilterState HpFilter; // EAX only
 
-    Modulator Mod;
-
-    // Initial effect delay.
-    DelayLine Delay;
+    
     // The tap points for the initial delay.  First tap goes to early
     // reflections, the last to late reverb.
     u32    DelayTap[2];
 
-    EarlyDelay Early;
+    
 
-    // Decorrelator delay line.
-    DelayLine Decorrelator;
+    
     // There are actually 4 decorrelator taps, but the first occurs at the
     // initial sample.
     u32    DecoTap[3];
 
-    LateDelay Late;
+    
 
-    ReverbEcho Echo;
+    
 
     // The current read offset for all delay lines.
     u32 Offset;

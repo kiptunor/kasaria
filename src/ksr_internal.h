@@ -489,8 +489,32 @@ typedef struct
     f32 sample_rate;
 } CompressorSettings;
 
+/*
 typedef struct
 {
+    
+
+
+
+    
+
+
+
+
+
+} Sample;
+*/
+
+typedef struct
+{
+    f64       volume;
+    f64       cfg_amp;
+    f64       rt_decay;
+    f64       sample_pan;
+    f64       tune;
+    
+    i64       offset;
+
     long      loop_start;
     long      loop_end;
     long      data_length;
@@ -500,108 +524,99 @@ typedef struct
     long      root_freq;
     long      envelope_rate[6];
     long      envelope_offset[6];
-    f64       volume;
-    sample_t *data;
     long      tremolo_sweep_increment;
     long      tremolo_phase_increment;
     long      vibrato_sweep_increment;
     long      vibrato_control_ratio;
-    u_char    tremolo_depth;
-    u_char    vibrato_depth;
-    u_char    modes;
-    char      panning;
-    char      note_to_use;
     long      data_alloced;
+
+    i32       pitch_envelope[9];
+    i32       envelope_delay, modenv_delay; // in samples
+    i32       modenv_rate[6], modenv_offset[6];
+    i32       cutoff_freq, cutoff_low_limit, cutoff_low_keyf; // in Hz, [1, 20000]
+    i32       sf_sample_index, sf_sample_link; // for stereo SoundFont
+    i32       seq_length;   // length of the round robin, 0 == disabled
+    i32       seq_position; // 1-based position within the round robin, 0 == disabled
+
     int       data_type;
-    u16       sample_type;
+    int       lpf_type;
+    int       hpf[HPF_PARAM_NUM];
 
     i16       tremolo_delay, tremolo_sweep, tremolo_freq;
     i16       vibrato_delay, vibrato_sweep, vibrato_freq;
     i16       tremolo_to_amp, tremolo_to_pitch, tremolo_to_fc;
     i16       vibrato_to_amp, vibrato_to_pitch, vibrato_to_fc;
-
     i16       modenv_to_pitch, modenv_to_fc, envelope_keyf[6], envelope_velf[6], modenv_keyf[6], modenv_velf[6];
-    i8        envelope_velf_bpo, modenv_velf_bpo, envelope_keyf_bpo, modenv_keyf_bpo, key_to_fc_bpo, vel_to_fc_threshold; // in notes
-    i32       pitch_envelope[9];
-
-    i32       envelope_delay, modenv_delay; // in samples
-
-    i32       modenv_rate[6], modenv_offset[6];
-
     i16       vel_to_fc, key_to_fc; // in cents, [-12000, 12000]
     i16       vel_to_resonance;
-
-    i32       cutoff_freq, cutoff_low_limit, cutoff_low_keyf; // in Hz, [1, 20000]
     i16       resonance;
-    i64       offset;
+    i16       scale_freq;   // in notes
+    i16       scale_factor; // in 1024divs/key
 
-    f64       cfg_amp;
+    u16       sample_type;
 
+    sample_t *data;
+
+    i8        envelope_velf_bpo, modenv_velf_bpo, envelope_keyf_bpo, modenv_keyf_bpo, key_to_fc_bpo, vel_to_fc_threshold; // in notes
     i8        inst_type;
-    int       lpf_type;
     i8        keep_voice;
     i8        def_pan;
     i8        low_key, high_key, root_key;
-    int       hpf[HPF_PARAM_NUM];
-    i32       sf_sample_index, sf_sample_link; // for stereo SoundFont
+    
 
-    i32       seq_length;   // length of the round robin, 0 == disabled
-    i32       seq_position; // 1-based position within the round robin, 0 == disabled
-    f64       rt_decay;
     u8        low_vel, high_vel;
-    f64       sample_pan;
-    i16       scale_freq;   // in notes
-    i16       scale_factor; // in 1024divs/key
-    f64       tune;
-} Sample;
+
+    char      panning;
+    char      note_to_use;
+
+    u_char    tremolo_depth;
+    u_char    vibrato_depth;
+    u_char    modes;
+}Sample;
 
 typedef struct
 {
+    Sample *sample;
     int     samples;
+    int     type;
     i16     chorus_snd;
     i16     reverb_snd;
-    int     type;
-    Sample *sample;
     char   *instname;
-} Instrument;
+}Instrument;
 
 typedef struct
 {
-    char       *name;
     Instrument *instrument;
-    int         note, amp, pan, strip_loop, strip_envelope, strip_tail;
 
-    int         trempitchnum, tremfcnum, tremdelaynum, tremfreqnum, tremsweepnum, tremampnum;
-    i16        *trempitch, *tremfc, *tremdelay, *tremfreq, *tremsweep, *tremamp;
-    int         vibfcnum, vibampnum, vibdelaynum, vibfreqnum, vibsweepnum, vibpitchnum;
-    i16        *vibfc, *vibamp, *vibdelay, *vibfreq, *vibsweep, *vibpitch;
+    char       *name;
 
-    // i16 amp;
-    i8          amp_normalize;
-    i8          lokey, hikey, lovel, hivel;
-    i16         rnddelay;
-
-    i8          loop_timeout, font_preset, font_keynote, legato, tva_level, play_note, damper_mode;
-
-    int         fclownum, fclowkeyfnum, fcmulnum, fcaddnum;
-    i16        *fclow, *fclowkeyf, *fcmul, *fcadd;
-    i16         vel_to_fc, key_to_fc, vel_to_resonance;
-
-    i8          reverb_send, chorus_send, delay_send;
-    i8          rx_note_off;
-    i8          keep_voice;
-
-    int         lpf_type;
-    int         hpfnum;
-    int       **hpf;
-
-    i8          element_num;
-    i8          def_pan;
-    int         sample_pan, sample_width;
     i32         seq_length;
     i32         seq_position;
 
+    int         fclownum, fclowkeyfnum, fcmulnum, fcaddnum;
+    int         lpf_type;
+    int         hpfnum;
+    int       **hpf;
+    int         sample_pan, sample_width;
     int         vfxe_num;
+    int         vibfcnum, vibampnum, vibdelaynum, vibfreqnum, vibsweepnum, vibpitchnum;
+    int         note, amp, pan, strip_loop, strip_envelope, strip_tail;
+    int         trempitchnum, tremfcnum, tremdelaynum, tremfreqnum, tremsweepnum, tremampnum;
+
+    i16         rnddelay;
+    i16        *trempitch, *tremfc, *tremdelay, *tremfreq, *tremsweep, *tremamp;
+    i16        *vibfc, *vibamp, *vibdelay, *vibfreq, *vibsweep, *vibpitch;
+    i16        *fclow, *fclowkeyf, *fcmul, *fcadd;
+    i16         vel_to_fc, key_to_fc, vel_to_resonance;
+
+    i8          amp_normalize;
+    i8          lokey, hikey, lovel, hivel;
+    i8          loop_timeout, font_preset, font_keynote, legato, tva_level, play_note, damper_mode;
+    i8          reverb_send, chorus_send, delay_send;
+    i8          rx_note_off;
+    i8          keep_voice;
+    i8          element_num;
+    i8          def_pan;
 } ToneBankElement;
 
 typedef struct
@@ -640,6 +655,7 @@ typedef struct
 
 typedef struct
 {
+    f64 pitchfactor; // precomputed pitch bend factor to save some fdiv's
     int bank;
     int program;
     int volume;
@@ -653,7 +669,6 @@ typedef struct
     int pitchsens;
     int coarse_tune;
     // chorus, reverb... Coming soon to a 300-MHz, eight-way superscalar processor near you
-    f64 pitchfactor; // precomputed pitch bend factor to save some fdiv's
 } Channel;
 
 typedef struct
@@ -715,12 +730,13 @@ typedef struct
 
 typedef struct
 {
-    u_char         status;
-    u_char         channel;
-    u_char         note;
-    u_char         velocity;
     Sample        *sample;
     Sample        *sample_right;
+
+    f64            left_amp;
+    f64            right_amp;
+    f64            tremolo_volume;
+
     long           orig_frequency;
     long           frequency;
     long           sample_offset;
@@ -736,21 +752,25 @@ typedef struct
     long           tremolo_phase_increment;
     long           vibrato_sweep;
     long           vibrato_sweep_position;
+    long           vibrato_sample_increment[VIBRATO_SAMPLE_INCREMENTS];
+
     final_volume_t left_mix;
     final_volume_t right_mix;
-    f64            left_amp;
-    f64            right_amp;
-    f64            tremolo_volume;
-    long           vibrato_sample_increment[VIBRATO_SAMPLE_INCREMENTS];
+
     int            vibrato_phase;
     int            vibrato_control_ratio;
     int            vibrato_control_counter;
     int            envelope_stage;
     int            control_counter;
-    i8             chorus_send;
     int            panning;
     int            panned;
-    // SoundFontEffects sf2_effects;
+
+    i8             chorus_send;
+
+    u_char         status;
+    u_char         channel;
+    u_char         note;
+    u_char         velocity;
 } Voice;
 
 typedef struct
@@ -770,15 +790,8 @@ typedef struct
 
 typedef struct
 {
-    const u_char  *data; // mapped bytes
-    size_t         len;
-    const u_char  *track_start; // first MTrk chunk
-
-    unsigned       format;
-    unsigned       ntrks;
-    long           division; // ticks per quarter note
-
-    // per-track cursors (allocated for ntrks)
+    MidiEvent      ev;
+    MidiEvent     *pending; // next raw event per track (k-way merge)
     const u_char **cur;        // next byte to read in each track
     const u_char **end;        // end of each MTrk
     u_char        *laststatus; // running status per track
@@ -787,25 +800,28 @@ typedef struct
     u_char        *nrpn;     // RPN/NRPN state per track
     u_char         (*rpn_msb)[16];
     u_char         (*rpn_lsb)[16];
-    MidiEvent     *pending; // next raw event per track (k-way merge)
     u_char        *pending_valid;
     u_char        *alive;
+    const u_char  *data; // mapped bytes
+    const u_char  *track_start; // first MTrk chunk
+    unsigned      *heap;
+    size_t         len;
 
-    // grooming state (what groom_list tracked globally)
+    long           division; // ticks per quarter note
     long           prev_tick;
-    unsigned       last_track;
     long           st; // current sample position
     long           sample_cum;
-    int            counting_time;
     long           current_program[16];
     long           current_bank[16];
     long           current_set[16];
 
-    unsigned      *heap;
+    int            counting_time;
+
+    unsigned       format;
+    unsigned       ntrks;
+    unsigned       last_track;
     unsigned       heap_size;
 
-    // current decoded event
-    MidiEvent      ev;
     u_char         have;
     u_char         ended;
 } MidiStream;
@@ -825,10 +841,10 @@ typedef enum
 typedef struct
 {
     uint32_t gen;
-    uint8_t  active;
-    int      voice;  /* primary */
-    int      voice2; /* stereo partner, -1 if none */
+    int      voice;  // primary
+    int      voice2; // stereo partner, -1 if none
     int      layer[MAX_NOTE_PRESSES];
+    uint8_t  active;
 } NotePress;
 
 typedef struct _MBlockNode
@@ -878,149 +894,143 @@ struct SF2SampleCacheEntry;
 static int _ksr_instance_counter = 0;
 struct Kasaria
 {
-    // int            opt_pre_resamplation;
-    char        current_filename[1024];
-    int         current_instance_id;
-    int         instance_id_arr[MAX_INSTANCES];
-    FILE       *fp;
-    PathList   *pathlist; // The paths in this list will be tried whenever we're reading a file
-
-    // Soundfont vars
-    char        sf_filename[1024];
-    SFInfo     *sf_info;
-    ToneBank   *tonebank[128];
-    ToneBank   *drumset[128];
-    Instrument *default_instrument; // This is only used for tracks that don't specify a program
-    int         default_program;    // This is a special instrument, used for all melodic programs
-    struct SF2SampleCacheEntry *sf2_sample_cache;
-
-    // Audio / output sample vars
-    PlayMode    play_mode;
-    f32         common_buffer[AUDIO_BUFFER_SIZE * 2]; // stereo samples
-    f32        *buffer_pointer;
-
-#ifdef LOOKUP_HACK
-    long *mixup;
-    #ifdef LOOKUP_INTERPOLATION
-    char *iplookup;
-    #endif
-#endif
-
-
-    // ==============[Channel FX]==============
-
     ReverbEffect              reverb;
-    f64                       reverb_level;
-    int                       reverb_preset;
-    long                      reverb_send_buffer[AUDIO_BUFFER_SIZE];
-
-
-    sk_chorus                *chorus_l;
-    sk_chorus                *chorus_r;
-    f64                       chorus_depth;
-    long                      chorus_send_buffer[AUDIO_BUFFER_SIZE];
-
-    // Player vars
-    FileMap                  *f_mmap;
-    MidiStream               *stream;
-    long                      sample_count;
-    long                      current_sample;
-    FILE                     *fp_midi;
-
-    // MIDI loader (Memory based)
-    char                      song_title[256];
-    char                      song_copyright[256];
-    char                      last_smf[1024];
-    long                      at;
-    int                       total_midi_tracks;
-    int                       current_loaded_track;
-    short                     midi_file_format;
-
-    // Voice management
-    int                       voices;
     Voice                     voice[MAX_VOICES];
     Voice                    *voice_by_channel_note[16][128][8];
-    int                       free_voice_stack[MAX_VOICES];
-    int                       free_voice_count;
-
-    // Player position tracking (Based on streamed audio)
-    u64                       wall_clock_last_ns;
-    f64                       phase_ema;
-    int                       phase_valid;
-    u64                       start_frame;
-    u64                       end_frame;
-    u64                       duration_ns;
-    u64                       now_ns;
-    u64                       start_ns;
-    _Atomic u64               position_seq;
-    _Atomic u64               position_start_frame;
-    _Atomic u64               position_end_frame;
-    _Atomic u64               position_start_ns;
-    _Atomic u64               position_end_ns;
-    _Atomic u64               prerender_frames_written;
-    _Atomic u64               prerender_frames_consumed;
-    _Atomic int               player_seek_gate; // 1 while a control thread is rewriting the player
-    _Atomic int               player_in_callback;
-    _Atomic bool              midi_events_finished;
-    _Atomic bool              prerender_done;
-    bool                      prerender_thread_valid;
-    u64                       midi_tail_frames_remaining;
-    u64                       position_clock_end_ns;
     RingBufState              rb_state;
     MIDIPlayerPrerenderBuffer mp_prerender_buf;
-    pthread_t                 prerender_thread;
-    u64                       prerender_playback_frame;
-
-    // Resample vars
-    long                      sample_increment;
-    long                      sample_correction;
-    sample_t                  resample_buffer[AUDIO_BUFFER_SIZE];
-    sample_t                  resample_buffer_right[AUDIO_BUFFER_SIZE];
-#ifdef LOOKUP_HACK
-    long *mixup;
-    #ifdef LOOKUP_INTERPOLATION
-    char *iplookup;
-    #endif
-#endif
-
-    // MIDI Event processing
-    MidiEventList *evlist;
-    long           event_count;
-    MidiEvent     *event_list;
-    MidiEvent     *current_event;
-    long           events_midi;
-    u_char         rpn_msb[16];
-    u_char         rpn_lsb[16];
-
-    // MIDI Channel
     Channel        channel[16];
-    long           drumchannels;
-    long           quietchannels;
-    int            channel_voice_count[16];
-    int            channel_voice_list[16][MAX_VOICES * 2];
-
-    // Note handler
     NotePress      note_press[16][128][MAX_NOTE_PRESSES];
-    u32            note_gen;
-    int            steal_scan;             // rotating round-robin pointer
-    u_char         skip_note_vel[16][128]; // velocity of a skipped note
-    u_char         skip_note_active[16][128];
-    long           lost_notes;
-    long           cut_notes;
-
+    
 #ifdef KSR_INTERNAL_AUDIO_HANDLER
     // Internal Audio Handler
     ma_device_config dev_config;
     ma_device        audio_device;
-    int              audio_init_scope;
 #endif
-
-    /*
-        ==========================================================================
-        --------------------------------------------------------------------------
-        ==========================================================================
-    */
-
+    CompressorSettings compressor_settings;
+    struct SF2SampleCacheEntry *sf2_sample_cache;
+    sk_chorus                *chorus_l;
+    sk_chorus                *chorus_r;
+    
+    // Audio / output sample vars
+    PlayMode    play_mode;
+    
+    SFInfo     *sf_info;
+    ToneBank   *tonebank[128];
+    ToneBank   *drumset[128];
+    Instrument *default_instrument; // This is only used for tracks that don't specify a program
+    FILE       *fp;
+    PathList   *pathlist; // The paths in this list will be tried whenever we're reading a file
+    f32        *buffer_pointer;
+    FILE       *fp_midi;
+    MidiEventList *evlist;
+    MidiEvent     *event_list;
+    MidiEvent     *current_event;
+    
+    // Midi player vars
+    FileMap                  *f_mmap;
+    MidiStream               *stream;
+    
+#ifdef LOOKUP_HACK
+    long *mixup;
+#ifdef LOOKUP_INTERPOLATION
+    char *iplookup;
+#endif
+#endif
+    
+    f64           reverb_level;
+    f64           chorus_depth;
+    f64           phase_ema;
+    f64           master_volume;
+    u64           wall_clock_last_ns;
+    u64           start_frame;
+    u64           end_frame;
+    u64           duration_ns;
+    u64           now_ns;
+    u64           start_ns;
+    u64           midi_tail_frames_remaining;
+    u64           position_clock_end_ns;
+    pthread_t     prerender_thread;
+    u64           prerender_playback_frame;
+    // Resample vars
+    long           sample_increment;
+    long           sample_correction;
+    long           event_count;
+    long           events_midi;
+    long           drumchannels;
+    long           quietchannels;
+    long           lost_notes;
+    long           cut_notes;
+    long           reverb_send_buffer[AUDIO_BUFFER_SIZE];
+    long           chorus_send_buffer[AUDIO_BUFFER_SIZE];
+    long           sample_count;
+    long           current_sample;
+    long           at;
+    long           control_rate;
+    long           control_ratio;
+    
+    _Atomic u64        position_seq;
+    _Atomic u64        position_start_frame;
+    _Atomic u64        position_end_frame;
+    _Atomic u64        position_start_ns;
+    _Atomic u64        position_end_ns;
+    _Atomic u64        prerender_frames_written;
+    _Atomic u64        prerender_frames_consumed;
+    _Atomic int        player_seek_gate; // 1 while a control thread is rewriting the player
+    _Atomic int        player_in_callback;
+    _Atomic bool       midi_events_finished;
+    _Atomic bool       prerender_done;
+    
+    f32         common_buffer[AUDIO_BUFFER_SIZE * 2]; // stereo samples
+#ifdef KSR_INTERNAL_AUDIO_HANDLER
+    int         audio_init_scope;
+#endif
+    int         current_instance_id;
+    int         instance_id_arr[MAX_INSTANCES];
+    int         default_program;    // This is a special instrument, used for all melodic programs
+    int         reverb_preset;
+    
+    int            total_midi_tracks;
+    int            current_loaded_track;
+    // Voice management
+    int            voices;
+    
+    int            free_voice_stack[MAX_VOICES];
+    int            free_voice_count;
+    
+    // Player position tracking (Based on streamed audio)
+    
+    int            phase_valid;
+    int            channel_voice_count[16];
+    int            channel_voice_list[16][MAX_VOICES * 2];
+    
+    // Note handler
+    
+    int          steal_scan;             // rotating round-robin pointer
+    int          midi_loading_mode;
+    int          midi_playback_mode;
+    int          sf_loaded;
+    int          opt_modulation_envelope; // This may not be bridged with the API
+    int          midi_chunk_size;
+    u32          buffer_period_size;
+    u32          note_gen;
+    
+    sample_t     resample_buffer[AUDIO_BUFFER_SIZE];
+    sample_t     resample_buffer_right[AUDIO_BUFFER_SIZE];
+    short        midi_file_format;
+    
+    char        current_filename[1024];
+    // Soundfont vars
+    char        sf_filename[1024];
+    // MIDI loader (Memory based)
+    char           song_title[256];
+    char           song_copyright[256];
+    char           last_smf[1024];
+    u_char         rpn_msb[16];
+    u_char         rpn_lsb[16];
+    u_char         skip_note_vel[16][128]; // velocity of a skipped note
+    u_char         skip_note_active[16][128];
+    
     // ==============[Internal State]==============
     bool               is_audio_init;
     bool               is_init_raw_midi_events;
@@ -1031,11 +1041,9 @@ struct Kasaria
     bool               is_midi_player_active;
     bool               is_soundfont_loaded; // Works for at least one soundfont
     bool               is_config_locked;
-    int                midi_loading_mode;
-    int                midi_playback_mode;
-    int                sf_loaded;
-
-
+    
+    
+    
     // ==============[Config Vars]==============
     bool               antialiasing_allowed;
     bool               pre_resampling_allowed;
@@ -1046,23 +1054,21 @@ struct Kasaria
     bool               overlapping_notes;
     bool               adjust_panning_immediately;
     bool               skip_initial_midi_silence;
-    u32                buffer_period_size;
-    int                opt_modulation_envelope; // This may not be bridged with the API
-    long               control_rate;
-    long               control_ratio;
-    f64                master_volume;
-
+    
+    
+    
+    
     // MIDI Chunk Limiter
     bool               midi_chunk_limit_enabled;
-    int                midi_chunk_size;
-
+    
+    
     // Note Velocity Skipping
     bool               note_vel_skipping;
     u8                 low_vel_treshold;
     u8                 high_vel_treshold;
-
+    
     bool               audio_compressor;
-    CompressorSettings compressor_settings;
+    bool               prerender_thread_valid;
 };
 
 
