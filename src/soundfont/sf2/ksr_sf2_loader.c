@@ -3006,8 +3006,6 @@ static void        set_init_info(Kasaria *ksr, SFInfo *sf, SampleList *vp, Layer
 
     if((int)tbl->val[SF_initialFilterFc] < 0)
         tbl->set[SF_initialFilterFc] = tbl->val[SF_initialFilterFc] = 0;
-    if(tbl->val[SF_initialFilterFc] < 1500)
-        tbl->val[SF_initialFilterFc] = 1500;
 
     if(tbl->val[SF_initialFilterFc] > 13500)
         tbl->val[SF_initialFilterFc] = 13500;

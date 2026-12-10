@@ -893,6 +893,223 @@ static void mix_chorus_send(Kasaria *ksr, sample_t *sp, long *lp, int v, int cou
     }
 }
 
+/*
+static inline void voice_filter_setup(Voice *vp, long sample_rate)
+{
+    double fc = (double)vp->sample->cutoff_freq;
+    double q_db = (double)vp->sample->resonance / 10.0; // centibels -> dB
+    double q;
+    double w0, alpha, cosw, a0;
+
+    vp->lp_active = 0;
+    if(fc <= 0.0 || fc >= (double)sample_rate * 0.49)
+        return;
+    if(fc < 20.0)
+        fc = 20.0;
+
+    // SF2 initialFilterQ is resonance in cB; 0 cB = no resonance (flat).
+    q = 0.7071067811865476 * pow(10.0, q_db / 20.0);
+    if(q < 0.1)
+        q = 0.1;
+    if(q > 30.0)
+        q = 30.0;
+
+    w0 = 2.0 * PI * fc / (double)sample_rate;
+    cosw = cos(w0);
+    alpha = sin(w0) / (2.0 * q);
+    a0 = 1.0 + alpha;
+
+    vp->lp_b0 = (f32)((1.0 - cosw) * 0.5 / a0);
+    vp->lp_b1 = (f32)((1.0 - cosw) / a0);
+    vp->lp_b2 = (f32)((1.0 - cosw) * 0.5 / a0);
+    vp->lp_a1 = (f32)((-2.0 * cosw) / a0);
+    vp->lp_a2 = (f32)((1.0 - alpha) / a0);
+    vp->lp_active = 1;
+}
+*/
+
+static inline void voice_filter_setup(Voice *vp, long sample_rate)
+{
+    double fc = (double)vp->sample->cutoff_freq;
+    double q_db = (double)vp->sample->resonance / 10.0; /* centibels -> dB */
+    double q;
+    double w0, alpha, cosw, a0;
+
+    vp->lp_active = 0;
+    /* SF2 "open" cutoff is 13500 cents (~19912 Hz); loader sentinel is 20005.
+     * Treat open/default/nyquist as no-filter to avoid per-sample work. */
+    if (fc <= 0.0 || fc >= 19000.0 || fc >= (double)sample_rate * 0.45)
+        return;
+    if (fc < 20.0)
+        fc = 20.0;
+
+    /* SF2 initialFilterQ is resonance in cB; 0 cB = no resonance (flat). */
+    q = 0.7071067811865476 * pow(10.0, q_db / 20.0);
+    if (q < 0.1) q = 0.1;
+    if (q > 30.0) q = 30.0;
+
+    w0 = 2.0 * PI * fc / (double)sample_rate;   /* use PI/M_PI consistently with your tree */
+    cosw = cos(w0);
+    alpha = sin(w0) / (2.0 * q);
+    a0 = 1.0 + alpha;
+
+    vp->lp_b0 = (f32)((1.0 - cosw) * 0.5 / a0);
+    vp->lp_b1 = (f32)((1.0 - cosw) / a0);
+    vp->lp_b2 = (f32)((1.0 - cosw) * 0.5 / a0);
+    vp->lp_a1 = (f32)((-2.0 * cosw) / a0);
+    vp->lp_a2 = (f32)((1.0 - alpha) / a0);
+    vp->lp_active = 1;
+}
+
+static inline float voice_filter_apply_lr(Voice *vp, float x, int right)
+{
+    float y;
+    if(right)
+    {
+        y = vp->lp_b0 * x + vp->lp_b1 * vp->lp_r_x1 + vp->lp_b2 * vp->lp_r_x2 - vp->lp_a1 * vp->lp_r_y1 - vp->lp_a2 * vp->lp_r_y2;
+        vp->lp_r_x2 = vp->lp_r_x1; vp->lp_r_x1 = x;
+        vp->lp_r_y2 = vp->lp_r_y1; vp->lp_r_y1 = y;
+    }
+    else
+    {
+        y = vp->lp_b0 * x + vp->lp_b1 * vp->lp_l_x1 + vp->lp_b2 * vp->lp_l_x2 - vp->lp_a1 * vp->lp_l_y1 - vp->lp_a2 * vp->lp_l_y2;
+        vp->lp_l_x2 = vp->lp_l_x1; vp->lp_l_x1 = x;
+        vp->lp_l_y2 = vp->lp_l_y1; vp->lp_l_y1 = y;
+    }
+    return y;
+}
+
+/*
+static void apply_voice_filter(Voice *vp, sample_t *sp, long count)
+{
+    long i;
+    if(!vp->lp_active || !sp || count <= 0)
+        return;
+    for(i = 0; i < count; i++)
+        sp[i] = (sample_t)voice_filter_apply_lr(vp, (float)sp[i], 0);
+}
+
+static void apply_voice_filter_stereo(Voice *vp, sample_t *sp_l, sample_t *sp_r, long count)
+{
+    long i;
+    if(!vp->lp_active || count <= 0)
+        return;
+    if(sp_l)
+        for(i = 0; i < count; i++)
+            sp_l[i] = (sample_t)voice_filter_apply_lr(vp, (float)sp_l[i], 0);
+    if(sp_r)
+        for(i = 0; i < count; i++)
+            sp_r[i] = (sample_t)voice_filter_apply_lr(vp, (float)sp_r[i], 1);
+}
+
+void voice_filter_init(Kasaria *ksr, int v)
+{
+    Voice *vp = &ksr->voice[v];
+    vp->lp_l_x1 = vp->lp_l_x2 = vp->lp_l_y1 = vp->lp_l_y2 = 0.0f;
+    vp->lp_r_x1 = vp->lp_r_x2 = vp->lp_r_y1 = vp->lp_r_y2 = 0.0f;
+    vp->lp_b0 = vp->lp_b1 = vp->lp_b2 = vp->lp_a1 = vp->lp_a2 = 0.0f;
+    vp->lp_active = 0;
+    if(vp->sample)
+        voice_filter_setup(vp, ksr->play_mode.rate > 0 ? ksr->play_mode.rate : 44100);
+}
+*/
+
+static inline float ksr_fdenorm(float x)
+{
+    union { float f; unsigned int i; } u;
+    u.f = x;
+    if((u.i & 0x7F800000u) == 0)
+        return 0.0f; /* flush denormals/zeros-to-zero */
+    return x;
+}
+
+void voice_filter_init(Kasaria *ksr, int v)
+{
+    #if defined(__SSE__)
+        _mm_setcsr(_mm_getcsr() | 0x8040); /* FTZ | DAZ: prevent denormal stalls */
+    #endif
+        Voice *vp = &ksr->voice[v];
+        vp->lp_l_x1 = vp->lp_l_x2 = vp->lp_l_y1 = vp->lp_l_y2 = 0.0f;
+        vp->lp_r_x1 = vp->lp_r_x2 = vp->lp_r_y1 = vp->lp_r_y2 = 0.0f;
+        vp->lp_b0 = vp->lp_b1 = vp->lp_b2 = vp->lp_a1 = vp->lp_a2 = 0.0f;
+        vp->lp_active = 0;
+        if(vp->sample)
+            voice_filter_setup(vp, ksr->play_mode.rate > 0 ? ksr->play_mode.rate : 44100);
+}
+
+static void apply_voice_filter(Voice *vp, sample_t *sp, long count)
+{
+    long i;
+    float b0,b1,b2,a1,a2,x1,x2,y1,y2;
+    if(!vp->lp_active || !sp || count <= 0)
+        return;
+    b0=vp->lp_b0; b1=vp->lp_b1; b2=vp->lp_b2; a1=vp->lp_a1; a2=vp->lp_a2;
+    x1=vp->lp_l_x1; x2=vp->lp_l_x2; y1=vp->lp_l_y1; y2=vp->lp_l_y2;
+    for(i = 0; i < count; i++)
+    {
+        float x = (float)sp[i];
+        float y = b0*x + b1*x1 + b2*x2 - a1*y1 - a2*y2;
+        y = ksr_fdenorm(y);
+        x2=x1; x1=x; y2=y1; y1=y;
+        sp[i] = (sample_t)y;
+    }
+    vp->lp_l_x1=x1; vp->lp_l_x2=x2; vp->lp_l_y1=y1; vp->lp_l_y2=y2;
+}
+
+static void apply_voice_filter_copy(Voice *vp, sample_t *dst, const sample_t *src, long count)
+{
+    long i;
+    float b0,b1,b2,a1,a2,x1,x2,y1,y2;
+    if(!vp->lp_active || !src || !dst || count <= 0)
+        return;
+    b0=vp->lp_b0; b1=vp->lp_b1; b2=vp->lp_b2; a1=vp->lp_a1; a2=vp->lp_a2;
+    x1=vp->lp_l_x1; x2=vp->lp_l_x2; y1=vp->lp_l_y1; y2=vp->lp_l_y2;
+    for(i = 0; i < count; i++)
+    {
+        float x = (float)src[i];
+        float y = b0*x + b1*x1 + b2*x2 - a1*y1 - a2*y2;
+        y = ksr_fdenorm(y);
+        x2=x1; x1=x; y2=y1; y1=y;
+        dst[i] = (sample_t)y;
+    }
+    vp->lp_l_x1=x1; vp->lp_l_x2=x2; vp->lp_l_y1=y1; vp->lp_l_y2=y2;
+}
+
+static void apply_voice_filter_stereo(Voice *vp, sample_t *sp_l, sample_t *sp_r, long count)
+{
+    long i;
+    float b0,b1,b2,a1,a2,x1,x2,y1,y2;
+    if(!vp->lp_active || count <= 0)
+        return;
+    b0=vp->lp_b0; b1=vp->lp_b1; b2=vp->lp_b2; a1=vp->lp_a1; a2=vp->lp_a2;
+    if(sp_l)
+    {
+        x1=vp->lp_l_x1; x2=vp->lp_l_x2; y1=vp->lp_l_y1; y2=vp->lp_l_y2;
+        for(i = 0; i < count; i++)
+        {
+            float x = (float)sp_l[i];
+            float y = b0*x + b1*x1 + b2*x2 - a1*y1 - a2*y2;
+            y = ksr_fdenorm(y);
+            x2=x1; x1=x; y2=y1; y1=y;
+            sp_l[i] = (sample_t)y;
+        }
+        vp->lp_l_x1=x1; vp->lp_l_x2=x2; vp->lp_l_y1=y1; vp->lp_l_y2=y2;
+    }
+    if(sp_r)
+    {
+        x1=vp->lp_r_x1; x2=vp->lp_r_x2; y1=vp->lp_r_y1; y2=vp->lp_r_y2;
+        for(i = 0; i < count; i++)
+        {
+            float x = (float)sp_r[i];
+            float y = b0*x + b1*x1 + b2*x2 - a1*y1 - a2*y2;
+            y = ksr_fdenorm(y);
+            x2=x1; x1=x; y2=y1; y1=y;
+            sp_r[i] = (sample_t)y;
+        }
+        vp->lp_r_x1=x1; vp->lp_r_x2=x2; vp->lp_r_y1=y1; vp->lp_r_y2=y2;
+    }
+}
+
 /**************** interface function ******************/
 
 void mix_voice(Kasaria *ksr, f32 *buf, int v, long c)
@@ -908,7 +1125,43 @@ void mix_voice(Kasaria *ksr, f32 *buf, int v, long c)
         sp = resample_voice_stereo(ksr, v, &c);
 
         if(c > 0)
+        {
+            if(vp->lp_active)
+            {
+                /*
+                if(sp != ksr->resample_buffer && sp != ksr->resample_buffer_right)
+                {
+                    long n = c < AUDIO_BUFFER_SIZE ? c : AUDIO_BUFFER_SIZE;
+                    memcpy(ksr->resample_buffer, sp, (size_t)n * sizeof(sample_t));
+                    sp = ksr->resample_buffer;
+                }
+                apply_voice_filter_stereo(vp, sp, vp->sample_right ? ksr->resample_buffer_right : NULL, c);
+                */
+
+                if(vp->sample_right)
+                            {
+                                if(sp != ksr->resample_buffer && sp != ksr->resample_buffer_right)
+                                    memcpy(ksr->resample_buffer, sp, (size_t)(c < AUDIO_BUFFER_SIZE ? c : AUDIO_BUFFER_SIZE) * sizeof(sample_t));
+                                apply_voice_filter_stereo(vp, ksr->resample_buffer, ksr->resample_buffer_right, c);
+                                sp = ksr->resample_buffer;
+                            }
+                            else
+                            {
+                                if(sp != ksr->resample_buffer)
+                                {
+                                    apply_voice_filter_copy(vp, ksr->resample_buffer, sp, c);
+                                    sp = ksr->resample_buffer;
+                                }
+                                else
+                                {
+                                    apply_voice_filter(vp, sp, c);
+                                }
+                            }
+                
+            }
+            
             ramp_out(ksr, sp, buf, v, c);
+        }
         vp->status = VOICE_FREE;
         free_voice_push(ksr, v);
     }
@@ -919,9 +1172,26 @@ void mix_voice(Kasaria *ksr, f32 *buf, int v, long c)
             long cst = c;
             sp       = resample_voice_stereo(ksr, v, &cst);
             c        = cst;
+
+            if(vp->lp_active)
+                apply_voice_filter_stereo(vp, sp, ksr->resample_buffer_right, c);
         }
         else
+        {
             sp = resample_voice(ksr, v, &c);
+            if(vp->lp_active)
+                        {
+                            if(sp != ksr->resample_buffer)
+                            {
+                                apply_voice_filter_copy(vp, ksr->resample_buffer, sp, c);
+                                sp = ksr->resample_buffer;
+                            }
+                            else
+                            {
+                                apply_voice_filter(vp, sp, c);
+                            }
+                        }
+        }
 
         if(ksr->play_mode.encoding & PE_MONO)
         {

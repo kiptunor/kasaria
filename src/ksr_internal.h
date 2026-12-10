@@ -767,6 +767,12 @@ typedef struct
 
     i8             chorus_send;
 
+    /* Biquad low-pass filter state (SF2 initialFilterFc / initialFilterQ). */
+    f32            lp_l_x1, lp_l_x2, lp_l_y1, lp_l_y2;
+    f32            lp_r_x1, lp_r_x2, lp_r_y1, lp_r_y2;
+    f32            lp_b0, lp_b1, lp_b2, lp_a1, lp_a2;
+    u8             lp_active;
+
     u_char         status;
     u_char         channel;
     u_char         note;
@@ -1107,6 +1113,7 @@ void        squash_sample_16to8(Sample *sp);
 
 // ------------- Voice mixing functions (ksr_voice_mix.c) -------------
 void        mix_voice(Kasaria *tm, f32 *buf, int v, long c);
+void        voice_filter_init(Kasaria *ksr, int v);
 int         recompute_envelope(Kasaria *tm, int v);
 void        apply_envelope_to_amp(Kasaria *tm, int v);
 
