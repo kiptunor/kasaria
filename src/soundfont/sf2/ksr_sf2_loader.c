@@ -1264,7 +1264,6 @@ static f64 calc_volume(LayerTable *tbl)
 
     v = (int)tbl->val[SF_initAtten];
 
-/*
 #if 1 // user define
     if(!sf_attenuation_neg)
         if(v < 0)
@@ -1324,21 +1323,6 @@ static f64 calc_volume(LayerTable *tbl)
     }
     return cb_to_amp_table[v];
 #endif
-*/
-if(v < 0)
-{
-    v += 960;
-    if(v < 0)
-    {
-        v = 0;
-    }
-    return 1.0 + cb_to_amp_table[v];
-}
-else if(v > 960)
-{
-    v = 960;
-}
-return cb_to_amp_table[v];
 }
 
 // convert from 16bit value to fractional offset (15.15)

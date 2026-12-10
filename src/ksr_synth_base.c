@@ -434,7 +434,7 @@ void start_note(Kasaria *ksr, MidiEvent *e, int i)
     for(j = 0; j < VIBRATO_SAMPLE_INCREMENTS; j++)
         ksr->voice[i].vibrato_sample_increment[j] = 0;
 
-    voice_filter_init(ksr, i);
+    //voice_filter_init(ksr, i);
 
     if(ksr->channel[e->channel].panning != NO_PANNING)
         ksr->voice[i].panning = ksr->channel[e->channel].panning;
@@ -671,7 +671,7 @@ void start_note(Kasaria *ksr, MidiEvent *e, int i)
             for(j = 0; j < VIBRATO_SAMPLE_INCREMENTS; j++)
                 ksr->voice[layer_v].vibrato_sample_increment[j] = 0;
 
-            voice_filter_init(ksr, layer_v);
+            //voice_filter_init(ksr, layer_v);
 
             if(ksr->channel[e->channel].panning != NO_PANNING)
                 ksr->voice[layer_v].panning = ksr->channel[e->channel].panning;

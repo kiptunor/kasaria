@@ -1113,7 +1113,7 @@ void        squash_sample_16to8(Sample *sp);
 
 // ------------- Voice mixing functions (ksr_voice_mix.c) -------------
 void        mix_voice(Kasaria *tm, f32 *buf, int v, long c);
-void        voice_filter_init(Kasaria *ksr, int v);
+//void        voice_filter_init(Kasaria *ksr, int v);
 int         recompute_envelope(Kasaria *tm, int v);
 void        apply_envelope_to_amp(Kasaria *tm, int v);
 
