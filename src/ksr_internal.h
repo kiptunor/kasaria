@@ -1072,7 +1072,7 @@ struct Kasaria
 };
 
 
-
+extern f32 cb_to_amp_table[961];
 
 
 void        set_default_config(Kasaria *ksr);
