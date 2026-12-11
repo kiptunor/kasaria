@@ -673,63 +673,6 @@ typedef struct
 
 typedef struct
 {
-    // Effects common for SF2 standard
-    u32 start_addrs_offset;
-    u32 end_addrs_offset;
-    u32 startloop_addrs_offset;
-    u32 endloop_addrs_offset;
-    u32 start_addrs_coarse_offset;
-    f32 mod_lfo_to_pitch;
-    f32 vib_lfo_to_pitch;
-    f32 mod_env_to_pitch;
-    u16 initial_filter_fc;
-    f32 initial_filter_q;
-    f32 mod_lfo_to_filter_fc;
-    f32 mod_env_to_filter_fc;
-    u32 end_addrs_coarse_offset;
-    f32 mod_lfo_to_volume;
-    f32 chorus_effects_send;
-    f32 reverb_effects_send;
-    f32 pan;
-    f32 delay_mod_LFO;
-    f32 freq_mod_LFO;
-    f32 delay_vib_LFO;
-    f32 freq_vib_LFO;
-    f32 delay_mod_env;
-    f32 attack_mod_env;
-    f32 hold_mod_env;
-    f32 decay_mod_env;
-    f32 sustain_mod_env;
-    f32 release_mod_env;
-    f32 keynum_to_mod_env_hold;
-    f32 keynum_to_mod_env_decay;
-    f32 delay_vol_env;
-    f32 attack_vol_env;
-    f32 hold_vol_env;
-    f32 decay_vol_env;
-    f32 sustain_vol_env;
-    f32 release_vol_env;
-    f32 keynum_to_vol_env_hold;
-    f32 keynum_to_vol_env_decay;
-    u16 instrument;
-    u8  key_range;
-    u8  vel_range;
-    u32 start_loop_addrs_coarse_offset;
-    u8  fixed_key;
-    u8  velocity;
-    f32 initial_attenuation;
-    u32 end_loop_addrs_coarse_offset;
-    f32 coarse_tune;
-    f32 fine_tune;
-    u32 sample_id;
-    u8  sample_modes;
-    f32 scale_tuning;
-    u8  exclusive_class;
-    u16 overriding_root_key;
-} SoundFontEffects;
-
-typedef struct
-{
     Sample        *sample;
     Sample        *sample_right;
 
@@ -1167,8 +1110,8 @@ void         reset_midi(Kasaria *ksr);
 void         free_voice_push(Kasaria *ksr, int i);
 Instrument  *sndfont_load_instrument(Kasaria *ksr, int bank, int preset);
 int          load_font(Kasaria *ksr, SFInfo *sf, int pridx);
-void         open_soundfont_file(Kasaria * ksr);
-void         close_soundfont_file();
+void         sndfont_init(Kasaria *ksr, FILE *fptr);
+void         sndfont_finish();
 
 
 // ------------- Channel FX -------------

@@ -429,6 +429,7 @@ int ksr_load_soundfont_file(Kasaria *ksr, const char *filename, KsrSoundfontOpts
         return 0;
     }
 
+    // Open the soundfont file ONLY once
     fp = fopen(filename, "rb");
 
     if(!fp)
@@ -441,6 +442,7 @@ int ksr_load_soundfont_file(Kasaria *ksr, const char *filename, KsrSoundfontOpts
     SFInfo *tmp = (SFInfo *)safe_malloc(sizeof(SFInfo));
     memset(tmp, 0, sizeof(SFInfo));
 
+    // Parse and get its structural info only
     if(load_soundfont(tmp, fp) != 0)
     {
         fclose(fp);
@@ -448,9 +450,7 @@ int ksr_load_soundfont_file(Kasaria *ksr, const char *filename, KsrSoundfontOpts
         return 0;
     }
 
-    fclose(fp);
-
-
+    // Use the structural info of the soundfont to map presets to midi banks and initialize them too
     if(ksr->sf_loaded && ksr->sf_info)
     {
         Instrument **freed         = (Instrument **)safe_malloc(sizeof(Instrument *) * (128 * 2 * 128));
@@ -559,19 +559,25 @@ int ksr_load_soundfont_file(Kasaria *ksr, const char *filename, KsrSoundfontOpts
     safe_free(ksr->sf_info);
     ksr->sf_info = tmp;
 
+    // Copy the filename of the soundfont
     strncpy(ksr->sf_filename, filename, sizeof(ksr->sf_filename) - 1);
     ksr->sf_filename[sizeof(ksr->sf_filename) - 1] = '\0'; // This needs to be changed for the internal midi player
     ksr->sf_loaded                                 = 1;
 
-    open_soundfont_file(ksr);
+    // Initialize the soundfont loader and give it the current file pointer to the opened soundfont
+    sndfont_init(ksr, fp);
 
     log_debug("active_presets=%d", soundfont_opts.active_presets);
+    
+    // Load all requested presets from active_presets
     load_soundfont_presets(ksr, soundfont_opts.active_presets, soundfont_opts.load_percussion_bank);
 
-    close_soundfont_file();
+    fclose(fp); // Close the soundfont file
+    sndfont_finish(); // leave the internal file pointer of the soundfont loader to NULL
 
-    ksr->is_soundfont_loaded = true;
-    return 1;
+    ksr->is_soundfont_loaded = true; // and set the loading state to true (At least 1 soundfiont is loaded)
+    
+    return 1; // Bruh, not UNIX compliant
 }
 
 int ksr_get_active_voices(Kasaria *ksr)

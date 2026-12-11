@@ -893,7 +893,7 @@ char *soundfont_preset_name(int bank, int preset, int keynote, const char **sndf
     return NULL;
 }
 
-void open_soundfont_file(Kasaria * ksr)
+void         sndfont_init(Kasaria *ksr, FILE *fptr)
 {
     /*
      * Create the private SFInsts record.
@@ -908,12 +908,11 @@ void open_soundfont_file(Kasaria * ksr)
         return;
     }
     
-    rec->tf       = fopen(ksr->sf_filename, "rb");
+    rec->tf       = fptr;
 }
 
-void close_soundfont_file()
+void sndfont_finish()
 {
-    close_file(rec->tf);
     rec->tf = NULL;
 }
 
