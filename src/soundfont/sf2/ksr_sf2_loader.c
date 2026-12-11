@@ -356,6 +356,8 @@ typedef struct SF2SampleCacheEntry
     i32                         root_key;
     i32                         play_rate;        // output rate at load time
     f64                         normalize_factor; // peak normalization applied to the first copy
+    i32                         cutoff_freq;      // applied static LPF cutoff (Hz), 0/20005 = none
+    i16                         resonance;        // applied static LPF resonance (cB)
 } SF2SampleCacheEntry;
 
 
@@ -1262,7 +1264,7 @@ static f64 calc_volume(LayerTable *tbl)
         return (f64)1.0;
 
     v = (int)tbl->val[SF_initAtten];
-
+/*
 #if 1 // user define
     if(!sf_attenuation_neg)
         if(v < 0)
@@ -1322,6 +1324,21 @@ static f64 calc_volume(LayerTable *tbl)
     }
     return cb_to_amp_table[v];
 #endif
+*/
+if(v < 0)
+{
+    v += 960;
+    if(v < 0)
+    {
+        v = 0;
+    }
+    return 1.0 + cb_to_amp_table[v];
+}
+else if(v > 960)
+{
+    v = 960;
+}
+return cb_to_amp_table[v];
 }
 
 // convert from 16bit value to fractional offset (15.15)
@@ -1498,7 +1515,7 @@ static void dump_sample_wav(Sample *sample)
     log_info("dumped %s (%ld frames, %u Hz)", path, frames, rate);
 }
 
-static SF2SampleCacheEntry *sf2_sample_cache_find(Kasaria *ksr, FILE *tf, i64 start, i64 lowbit, i32 src_rate, i64 src_len, i32 note_to_use, i32 root_key, i32 play_rate)
+static SF2SampleCacheEntry *sf2_sample_cache_find(Kasaria *ksr, FILE *tf, i64 start, i64 lowbit, i32 src_rate, i64 src_len, i32 note_to_use, i32 root_key, i32 play_rate, i32 cutoff_freq, i16 resonance)
 {
     SF2SampleCacheEntry *e;
 
@@ -1513,12 +1530,140 @@ static SF2SampleCacheEntry *sf2_sample_cache_find(Kasaria *ksr, FILE *tf, i64 st
             continue;
         if(e->note_to_use != note_to_use || e->root_key != root_key || e->play_rate != play_rate)
             continue;
+        if(e->cutoff_freq != cutoff_freq || e->resonance != resonance)
+            continue;
+        
         return e;
     }
     return NULL;
 }
 
-static void sf2_sample_cache_add(Kasaria *ksr, FILE *tf, i64 start, i64 lowbit, i32 src_rate, i64 src_len, i32 note_to_use, i32 root_key, i32 play_rate, Sample *sample)
+static void sf2_apply_static_filter(Sample *sample)
+{
+    f64 fc = (f64)sample->cutoff_freq;
+    f64 q_db = (f64)sample->resonance / 10.0; // centibels -> dB
+    f64 q, w0, alpha, cosw, a0;
+    f32 b0, b1, b2, a1, a2;
+    long frames;
+    long i;
+    // 4-pole (24 dB/oct) low-pass = two biquads in series for a darker pad
+    f32 l1x1 = 0, l1x2 = 0, l1y1 = 0, l1y2 = 0;
+    f32 l2x1 = 0, l2x2 = 0, l2y1 = 0, l2y2 = 0;
+
+    // SF2 "open" cutoff is 13500 cents (~19912 Hz); loader sentinel is 20005.
+    if(fc <= 0.0 || fc >= 19000.0 || fc >= (f64)sample->sample_rate * 0.45)
+        return;
+    
+    if(fc < 20.0)
+        fc = 20.0;
+
+    /* Load-time bake shifts with playback pitch; bias slightly darker so the
+     * pad stays soft when played above the sample root. */
+    fc *= 0.4;
+
+    q = 0.7071067811865476 * pow(10.0, q_db / 20.0);
+    
+    if(q < 0.5)
+        q = 0.5;
+    
+    if(q > 4.0)
+        q = 4.0;
+
+    w0    = 2.0 * PI * fc / (f64)sample->sample_rate;
+    cosw  = cos(w0);
+    alpha = sin(w0) / (2.0 * q);
+    a0    = 1.0 + alpha;
+
+    b0 = (f32)((1.0 - cosw) * 0.5 / a0);
+    b1 = (f32)((1.0 - cosw) / a0);
+    b2 = (f32)((1.0 - cosw) * 0.5 / a0);
+    a1 = (f32)((-2.0 * cosw) / a0);
+    a2 = (f32)((1.0 - alpha) / a0);
+
+    frames = sample->data_length >> FRACTION_BITS;
+    
+    if(frames <= 0 || !sample->data)
+        return;
+
+    if(sample->data_type == SAMPLE_TYPE_INT16)
+    {
+        i16 *d = (i16 *)sample->data;
+        
+        for(i = 0; i < frames; i++)
+        {
+            f32 x = (f32)d[i];
+            f32 y = b0*x + b1*l1x1 + b2*l1x2 - a1*l1y1 - a2*l1y2;
+            l1x2  = l1x1;
+            l1x1  = x;
+            l1y2  = l1y1;
+            l1y1  = y;
+            x     = y;
+            y     = b0*x + b1*l2x1 + b2*l2x2 - a1*l2y1 - a2*l2y2;
+            l2x2  = l2x1;
+            l2x1  = x;
+            l2y2  = l2y1;
+            l2y1  = y;
+            
+            if(y > 32767.0f)
+                y = 32767.0f;
+            else if(y < -32768.0f)
+                y = -32768.0f;
+            
+            d[i] = (i16)y;
+        }
+    }
+    else if(sample->data_type == SAMPLE_TYPE_INT32)
+    {
+        i32 *d = (i32 *)sample->data;
+        const f32 scale = 2147483648.0f;
+        
+        for(i = 0; i < frames; i++)
+        {
+            f32 x = (f32)d[i] / scale;
+            f32 y = b0*x + b1*l1x1 + b2*l1x2 - a1*l1y1 - a2*l1y2;
+            l1x2  = l1x1;
+            l1x1  = x;
+            l1y2  = l1y1;
+            l1y1  = y;
+            x     = y;
+            y     = b0*x + b1*l2x1 + b2*l2x2 - a1*l2y1 - a2*l2y2;
+            l2x2  = l2x1;
+            l2x1  = x;
+            l2y2  = l2y1;
+            l2y1  = y;
+            
+            if(y > 1.0f)
+                y = 1.0f;
+            else if(y < -1.0f)
+                y = -1.0f;
+            
+            d[i] = (i32)(y * 2147483647.0f);
+        }
+    }
+    else if(sample->data_type == SAMPLE_TYPE_FLOAT)
+    {
+        f32 *d = (f32 *)sample->data;
+        
+        for(i = 0; i < frames; i++)
+        {
+            f32 x = d[i];
+            f32 y = b0*x + b1*l1x1 + b2*l1x2 - a1*l1y1 - a2*l1y2;
+            l1x2  = l1x1;
+            l1x1  = x;
+            l1y2  = l1y1;
+            l1y1  = y;
+            x     = y;
+            y     = b0*x + b1*l2x1 + b2*l2x2 - a1*l2y1 - a2*l2y2;
+            l2x2  = l2x1;
+            l2x1  = x;
+            l2y2  = l2y1;
+            l2y1  = y;
+            d[i]  = y;
+        }
+    }
+}
+
+static void sf2_sample_cache_add(Kasaria *ksr, FILE *tf, i64 start, i64 lowbit, i32 src_rate, i64 src_len, i32 note_to_use, i32 root_key, i32 play_rate, i32 cutoff_freq, i16 resonance, Sample *sample)
 {
     SF2SampleCacheEntry *e;
 
@@ -1535,6 +1680,8 @@ static void sf2_sample_cache_add(Kasaria *ksr, FILE *tf, i64 start, i64 lowbit, 
     e->note_to_use = note_to_use;
     e->root_key    = root_key;
     e->play_rate   = play_rate;
+    e->cutoff_freq= cutoff_freq;
+    e->resonance   = resonance;
     memset(&e->sample, 0, sizeof(Sample));
     e->sample.data         = sample->data;
     e->sample.data_alloced = 1; // the cache now owns this buffer
@@ -1628,7 +1775,7 @@ static Instrument *load_from_file(Kasaria *ksr, SFInsts *rec, InstList *ip)
 
         if(!ksr->pre_resampling_allowed || !sample->note_to_use || (sample->modes & MODES_LOOPING))
         {
-            SF2SampleCacheEntry *found = sf2_sample_cache_find(ksr, tf, sp->start, sp->lowbit, src_rate, src_len, note_to_use, root_key, play_rate);
+            SF2SampleCacheEntry *found = sf2_sample_cache_find(ksr, tf, sp->start, sp->lowbit, src_rate, src_len, note_to_use, root_key, play_rate, sample->cutoff_freq, sample->resonance);
 
             if(found)
             {
@@ -1894,6 +2041,10 @@ static Instrument *load_from_file(Kasaria *ksr, SFInsts *rec, InstList *ip)
         }
         //}
 
+        /* Apply SF2 initial filter as a static pre-filter at load time.
+         * This avoids per-voice runtime filtering in the mixer. */
+        sf2_apply_static_filter(sample);
+
         // resample it if possible
         if(ksr->pre_resampling_allowed && sample->note_to_use && !(sample->modes & MODES_LOOPING))
             pre_resample(ksr, sample);
@@ -1902,7 +2053,7 @@ static Instrument *load_from_file(Kasaria *ksr, SFInsts *rec, InstList *ip)
         squash_sample_16to8(sample);
 #endif
         if(!ksr->pre_resampling_allowed || !sample->note_to_use || (sample->modes & MODES_LOOPING))
-            sf2_sample_cache_add(ksr, tf, sp->start, sp->lowbit, src_rate, src_len, note_to_use, root_key, play_rate, sample);
+            sf2_sample_cache_add(ksr, tf, sp->start, sp->lowbit, src_rate, src_len, note_to_use, root_key, play_rate, sample->cutoff_freq, sample->resonance, sample);
     } // for
 
     return inst;
