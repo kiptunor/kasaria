@@ -1541,7 +1541,7 @@ static SF2SampleCacheEntry *sf2_sample_cache_find(Kasaria *ksr, FILE *tf, i64 st
 static void sf2_apply_static_filter(Sample *sample)
 {
     f64 fc = (f64)sample->cutoff_freq;
-    f64 q_db = (f64)sample->resonance / 10.0; // centibels -> dB
+    f64 q_db = (f64)sample->resonance / 100.0; // centibels -> dB
     f64 q, w0, alpha, cosw, a0;
     f32 b0, b1, b2, a1, a2;
     long frames;
@@ -1557,9 +1557,33 @@ static void sf2_apply_static_filter(Sample *sample)
     if(fc < 20.0)
         fc = 20.0;
 
-    /* Load-time bake shifts with playback pitch; bias slightly darker so the
-     * pad stays soft when played above the sample root. */
-    fc *= 0.4;
+    /* Load-time bake shifts with playback pitch (effective cutoff scales with
+     * playback speed). Compensate using the zone's expected playback note so the
+     * audible cutoff stays close to the SF2 value across the mapped key range.
+     * This is still load-time only (no runtime/mixer cost). */
+    
+    int root = sample->root_key;
+    int note_mid;
+    
+    if(root < 0 || root > 127)
+        root = sample->note_to_use;
+    if(root < 0 || root > 127)
+        root = 60;
+    
+    note_mid = ((int)sample->low_key + (int)sample->high_key) / 2;
+    if(note_mid < 0) note_mid = 0;
+    if(note_mid > 127) note_mid = 127;
+    
+    // Expected playback pitch ratio relative to root.
+    fc *= pow(2.0, (f64)(root - note_mid) / 12.0);
+    
+
+    fc *= 1.8;
+
+    if(fc < 20.0)
+        fc = 20.0;
+    if(fc >= (f64)sample->sample_rate * 0.45)
+        fc = (f64)sample->sample_rate * 0.45;
 
     q = 0.7071067811865476 * pow(10.0, q_db / 20.0);
     
