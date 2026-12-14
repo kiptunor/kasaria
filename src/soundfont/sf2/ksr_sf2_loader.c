@@ -1571,8 +1571,11 @@ static void sf2_apply_static_filter(Sample *sample)
         root = 60;
     
     note_mid = ((int)sample->low_key + (int)sample->high_key) / 2;
-    if(note_mid < 0) note_mid = 0;
-    if(note_mid > 127) note_mid = 127;
+    
+    if(note_mid < 0)
+        note_mid = 0;
+    if(note_mid > 127)
+        note_mid = 127;
     
     // Expected playback pitch ratio relative to root.
     fc *= pow(2.0, (f64)(root - note_mid) / 12.0);
