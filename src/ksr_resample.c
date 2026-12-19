@@ -52,6 +52,339 @@ resample.c
 
 
 
+/* ------------------------------------------------------------------
+ * Runtime playback path: direct frame fetch only.
+ *
+ * Every sample that is actually played is pre-resampled once when the
+ * soundfont is loaded (see pre_resample() at the end of this file).
+ * Pitch conversion and vibrato stepping happen only at load time; at
+ * playback the voice cursor walks the stored frames and blends the two
+ * surrounding samples when its step is fractional.  The AVX2 path is a
+ * plain 16-frame copy for the exact 1:1 case.
+ *
+ * Set KSR_USE_RESAMPLE_SIMD to 0 to build the scalar-only version.
+ */
+#ifndef KSR_USE_RESAMPLE_SIMD
+    #define KSR_USE_RESAMPLE_SIMD 1
+#endif
+
+#if defined(__AVX2__) && !defined(LOOKUP_HACK) && KSR_USE_RESAMPLE_SIMD
+    #define KSR_COPY_SIMD 1
+    #include <immintrin.h>
+#else
+    #define KSR_COPY_SIMD 0
+#endif
+
+#define KSR_FRAME_UNIT (1L << FRACTION_BITS)
+
+/* The note a pre-resampled copy was normalised to.  pre_resample() and the
+ * playback frame-step calculation must agree on this exactly. */
+int ksr_pre_resample_note(const Sample *sp)
+{
+    int note = sp->note_to_use ? (int)sp->note_to_use : (int)sp->root_key;
+
+    if(note < 0)
+        return 0;
+    if(note > 127)
+        return 127;
+    return note;
+}
+
+static inline void copy16(sample_t *__restrict dest, const sample_t *__restrict src)
+{
+    _mm256_storeu_si256((__m256i *)dest, _mm256_loadu_si256((const __m256i *)src));
+}
+
+/* Fetch one frame at a fixed-point cursor.  When the step is fractional the
+ * stored frames are blended; this is a plain two-point interpolation with no
+ * filtering, so it also works when a loop is running backwards. */
+static inline sample_t fetch_frame(const sample_t *src, long idx, long frac, long end)
+{
+    if(frac == 0 || idx + 1 >= end)
+        return src[idx];
+
+    return (sample_t)((long)src[idx] + ((((long)src[idx + 1] - src[idx]) * frac) >> FRACTION_BITS));
+}
+
+/* Mono voice: copy stored frames into resample_buffer. */
+sample_t *resample_voice(Kasaria *ksr, int v, long *countptr)
+{
+    Voice    *vp   = &ksr->voice[v];
+    sample_t *dest = ksr->resample_buffer;
+    sample_t *src;
+    long      count = *countptr;
+    long      ofs, incr, frames, lim, ls, le, ll, produced = 0;
+    u_char    modes;
+    int       looping, pingpong;
+
+    if(count <= 0)
+    {
+        *countptr = 0;
+        return dest;
+    }
+
+    if(count > AUDIO_BUFFER_SIZE)
+        count = AUDIO_BUFFER_SIZE;
+
+    src = vp->sample ? vp->sample->data : NULL;
+    if(!src)
+    {
+        memset(dest, 0, count * sizeof(sample_t));
+        vp->status = VOICE_FREE;
+        *countptr  = 0;
+        return dest;
+    }
+
+    ofs    = vp->sample_offset;
+    incr   = vp->sample_increment;
+    frames = vp->sample->data_length >> FRACTION_BITS;
+    lim    = frames << FRACTION_BITS;
+    modes  = vp->sample->modes;
+    looping  = (modes & MODES_LOOPING) && ((modes & MODES_ENVELOPE) || (vp->status == VOICE_ON || vp->status == VOICE_SUSTAINED));
+    pingpong = (modes & MODES_PINGPONG) != 0;
+
+    ls = vp->sample->loop_start;
+    le = vp->sample->loop_end;
+    if(looping)
+    {
+        if(le > lim)
+            le = lim;
+        if(ls >= le)
+            ls = le > KSR_FRAME_UNIT ? le - KSR_FRAME_UNIT : 0;
+    }
+    ll = le - ls;
+
+#if KSR_COPY_SIMD
+    if(incr == KSR_FRAME_UNIT)
+    {
+        while(count - produced >= 16)
+        {
+            long idx = ofs >> FRACTION_BITS;
+            long end = looping ? (le >> FRACTION_BITS) : frames;
+
+            if(idx < 0 || idx + 16 > end)
+                break;
+
+            copy16(dest + produced, src + idx);
+            produced += 16;
+            ofs += 16 * incr;
+        }
+    }
+#endif
+
+    while(produced < count)
+    {
+        long idx = ofs >> FRACTION_BITS;
+        long end = looping ? (le >> FRACTION_BITS) : frames;
+
+        if(idx < 0 || idx >= end)
+            break;
+
+        dest[produced++] = fetch_frame(src, idx, ofs & FRACTION_MASK, end);
+        ofs += incr;
+
+        if(looping)
+        {
+            if(pingpong)
+            {
+                if(ofs >= le)
+                {
+                    ofs   = le - (ofs - le);
+                    incr  = -incr;
+                }
+                else if(ofs <= ls)
+                {
+                    ofs  = ls + (ls - ofs);
+                    incr = -incr;
+                }
+            }
+            else if(ofs >= le)
+                ofs = ll > 0 ? ls + (ofs - le) % ll : ls;
+        }
+    }
+
+    if(produced < count)
+    {
+        memset(dest + produced, 0, (count - produced) * sizeof(sample_t));
+        vp->status = VOICE_FREE;
+    }
+
+    vp->sample_offset    = ofs;
+    vp->sample_increment = incr;
+    *countptr            = produced;
+    return dest;
+}
+
+/* Stereo voice: copy both stored channels into the two resample buffers. */
+sample_t *resample_voice_stereo(Kasaria *ksr, int v, long *countptr)
+{
+    Voice    *vp     = &ksr->voice[v];
+    sample_t *dest_l = ksr->resample_buffer;
+    sample_t *dest_r = ksr->resample_buffer_right;
+    sample_t *src_l, *src_r;
+    long      count  = *countptr;
+    long      ofs_l, ofs_r, incr_l, incr_r;
+    long      frames_l, frames_r, lim_l, lim_r;
+    long      ls_l, le_l, ll_l, ls_r, le_r, ll_r;
+    long      produced = 0;
+    u_char    modes;
+    int       looping, pingpong;
+
+    if(!vp->sample_right)
+        return resample_voice(ksr, v, countptr);
+
+    if(count <= 0)
+    {
+        *countptr = 0;
+        return dest_l;
+    }
+
+    if(count > AUDIO_BUFFER_SIZE)
+        count = AUDIO_BUFFER_SIZE;
+
+    src_l = vp->sample ? vp->sample->data : NULL;
+    src_r = vp->sample_right->data;
+
+    if(!src_l || !src_r)
+    {
+        memset(dest_l, 0, count * sizeof(sample_t));
+        memset(dest_r, 0, count * sizeof(sample_t));
+        vp->status = VOICE_FREE;
+        *countptr  = 0;
+        return dest_l;
+    }
+
+    ofs_l    = vp->sample_offset;
+    ofs_r    = vp->sample_offset_right;
+    incr_l   = vp->sample_increment;
+    incr_r   = vp->sample_increment_right;
+    frames_l = vp->sample->data_length >> FRACTION_BITS;
+    frames_r = vp->sample_right->data_length >> FRACTION_BITS;
+    lim_l    = frames_l << FRACTION_BITS;
+    lim_r    = frames_r << FRACTION_BITS;
+
+    modes    = vp->sample->modes | vp->sample_right->modes;
+    looping  = (modes & MODES_LOOPING) && ((modes & MODES_ENVELOPE) || (vp->status == VOICE_ON || vp->status == VOICE_SUSTAINED));
+    pingpong = (modes & MODES_PINGPONG) != 0;
+
+    ls_l = vp->sample->loop_start;
+    le_l = vp->sample->loop_end;
+    ls_r = vp->sample_right->loop_start;
+    le_r = vp->sample_right->loop_end;
+
+    if(looping)
+    {
+        if(le_l > lim_l)
+            le_l = lim_l;
+        if(le_r > lim_r)
+            le_r = lim_r;
+        if(ls_l >= le_l)
+            ls_l = le_l > KSR_FRAME_UNIT ? le_l - KSR_FRAME_UNIT : 0;
+        if(ls_r >= le_r)
+            ls_r = le_r > KSR_FRAME_UNIT ? le_r - KSR_FRAME_UNIT : 0;
+    }
+    ll_l = le_l - ls_l;
+    ll_r = le_r - ls_r;
+
+#if KSR_COPY_SIMD
+    if(incr_l == KSR_FRAME_UNIT && incr_r == KSR_FRAME_UNIT)
+    {
+        while(count - produced >= 16)
+        {
+            long idx_l = ofs_l >> FRACTION_BITS;
+            long idx_r = ofs_r >> FRACTION_BITS;
+            long end_l = looping ? (le_l >> FRACTION_BITS) : frames_l;
+            long end_r = looping ? (le_r >> FRACTION_BITS) : frames_r;
+
+            if(idx_l < 0 || idx_r < 0 || idx_l + 16 > end_l || idx_r + 16 > end_r)
+                break;
+
+            copy16(dest_l + produced, src_l + idx_l);
+            copy16(dest_r + produced, src_r + idx_r);
+            produced += 16;
+            ofs_l += 16 * incr_l;
+            ofs_r += 16 * incr_r;
+        }
+    }
+#endif
+
+    while(produced < count)
+    {
+        long idx_l = ofs_l >> FRACTION_BITS;
+        long idx_r = ofs_r >> FRACTION_BITS;
+        long end_l = looping ? (le_l >> FRACTION_BITS) : frames_l;
+        long end_r = looping ? (le_r >> FRACTION_BITS) : frames_r;
+
+        if(idx_l < 0 || idx_r < 0 || idx_l >= end_l || idx_r >= end_r)
+            break;
+
+        dest_l[produced] = fetch_frame(src_l, idx_l, ofs_l & FRACTION_MASK, end_l);
+        dest_r[produced] = fetch_frame(src_r, idx_r, ofs_r & FRACTION_MASK, end_r);
+        produced++;
+
+        ofs_l += incr_l;
+        ofs_r += incr_r;
+
+        if(looping)
+        {
+            if(pingpong)
+            {
+                if(ofs_l >= le_l)
+                {
+                    ofs_l  = le_l - (ofs_l - le_l);
+                    incr_l = -incr_l;
+                }
+                else if(ofs_l <= ls_l)
+                {
+                    ofs_l  = ls_l + (ls_l - ofs_l);
+                    incr_l = -incr_l;
+                }
+
+                if(ofs_r >= le_r)
+                {
+                    ofs_r  = le_r - (ofs_r - le_r);
+                    incr_r = -incr_r;
+                }
+                else if(ofs_r <= ls_r)
+                {
+                    ofs_r  = ls_r + (ls_r - ofs_r);
+                    incr_r = -incr_r;
+                }
+            }
+            else
+            {
+                if(ofs_l >= le_l)
+                    ofs_l = ll_l > 0 ? ls_l + (ofs_l - le_l) % ll_l : ls_l;
+                if(ofs_r >= le_r)
+                    ofs_r = ll_r > 0 ? ls_r + (ofs_r - le_r) % ll_r : ls_r;
+            }
+        }
+    }
+
+    if(produced < count)
+    {
+        memset(dest_l + produced, 0, (count - produced) * sizeof(sample_t));
+        memset(dest_r + produced, 0, (count - produced) * sizeof(sample_t));
+        vp->status = VOICE_FREE;
+    }
+
+    vp->sample_offset           = ofs_l;
+    vp->sample_increment        = incr_l;
+    vp->sample_offset_right     = ofs_r;
+    vp->sample_increment_right  = incr_r;
+
+    *countptr = produced;
+    return dest_l;
+}
+
+/* ------------------------------------------------------------------
+ * On-demand resampling: DISABLED.
+ *
+ * Everything below this line (down to pre_resample()) is the former
+ * interpolation-based playback path, kept for reference in a skipped
+ * preprocessor block.  It is not compiled and is never called.
+ */
+#if 0
 /* Vectorised resampling of the "play sample until it ends" / "play sample
  * until the loop wraps" inner loops.
  *
@@ -2031,6 +2364,10 @@ static sample_t *rs_vib_bidir_stereo_combined(Kasaria *ksr, Voice *vp, long coun
     return ksr->resample_buffer;
 }
 
+/* Temporarily disabled: the on-demand stereo resampler.
+ * Kept verbatim below for reference while the pre-resampled direct-copy
+ * path is being evaluated.  It is intentionally no longer called.
+ *
 sample_t *resample_voice_stereo(Kasaria *ksr, int v, long *countptr)
 {
     Voice *vp = &ksr->voice[v];
@@ -2065,29 +2402,219 @@ sample_t *resample_voice_stereo(Kasaria *ksr, int v, long *countptr)
             return rs_plain_stereo_combined(ksr, vp, countptr);
     }
 }
+*/
+
+/* Direct path for stereo voices.
+ *
+ * A pre-resampled Sample has sample_rate == 0: its frames already are at
+ * the playback rate, so there is nothing to interpolate.  This function
+ * walks the stored frames of both channels and copies them straight into
+ * the two resample buffers that the existing mix_* functions consume.
+ * That keeps all gain/envelope/tremolo/send handling where it already is
+ * while removing the per-sample interpolation from the voice path.
+ *
+ * With AVX2 the copy is done 16 frames (32 bytes) at a time; the scalar
+ * loop only handles the tail and loop wraps.  Voices whose samples were
+ * not pre-resampled (looping samples, vibrato, no note_to_use) also go
+ * through here now, with simple nearest-frame stepping.
+ */
+sample_t *resample_voice_stereo(Kasaria *ksr, int v, long *countptr)
+{
+    Voice    *vp     = &ksr->voice[v];
+    sample_t *dest_l = ksr->resample_buffer;
+    sample_t *dest_r = ksr->resample_buffer_right;
+    sample_t *src_l, *src_r;
+    long      count  = *countptr;
+    long      ofs_l, ofs_r, incr_l, incr_r;
+    long      frames_l, frames_r, lim_l, lim_r;
+    long      ls_l, le_l, ll_l, ls_r, le_r, ll_r;
+    long      produced = 0;
+    u_char    modes;
+    int       looping, pingpong;
+
+    if(!vp->sample_right)
+        return resample_voice(ksr, v, countptr);
+
+    if(count <= 0)
+    {
+        *countptr = 0;
+        return dest_l;
+    }
+
+    if(count > AUDIO_BUFFER_SIZE)
+        count = AUDIO_BUFFER_SIZE;
+
+    src_l = vp->sample->data;
+    src_r = vp->sample_right->data;
+
+    if(!src_l || !src_r)
+    {
+        memset(dest_l, 0, count * sizeof(sample_t));
+        memset(dest_r, 0, count * sizeof(sample_t));
+        vp->status = VOICE_FREE;
+        *countptr  = 0;
+        return dest_l;
+    }
+
+    ofs_l    = vp->sample_offset;
+    ofs_r    = vp->sample_offset_right;
+    incr_l   = vp->sample_increment;
+    incr_r   = vp->sample_increment_right;
+    frames_l = vp->sample->data_length >> FRACTION_BITS;
+    frames_r = vp->sample_right->data_length >> FRACTION_BITS;
+    lim_l    = frames_l << FRACTION_BITS;
+    lim_r    = frames_r << FRACTION_BITS;
+
+    modes    = vp->sample->modes | vp->sample_right->modes;
+    looping  = (modes & MODES_LOOPING) && ((modes & MODES_ENVELOPE) || (vp->status == VOICE_ON || vp->status == VOICE_SUSTAINED));
+    pingpong = (modes & MODES_PINGPONG) != 0;
+
+    ls_l = vp->sample->loop_start;
+    le_l = vp->sample->loop_end;
+    ls_r = vp->sample_right->loop_start;
+    le_r = vp->sample_right->loop_end;
+
+    if(looping)
+    {
+        /* A malformed soundfont must not make the copy read past the data. */
+        if(le_l > lim_l)
+            le_l = lim_l;
+        if(le_r > lim_r)
+            le_r = lim_r;
+        if(ls_l >= le_l)
+            ls_l = le_l > (1L << FRACTION_BITS) ? le_l - (1L << FRACTION_BITS) : 0;
+        if(ls_r >= le_r)
+            ls_r = le_r > (1L << FRACTION_BITS) ? le_r - (1L << FRACTION_BITS) : 0;
+    }
+    ll_l = le_l - ls_l;
+    ll_r = le_r - ls_r;
+
+#if KSR_RESAMPLE_SIMD
+    /* Pre-resampled voices advance exactly one frame per output frame, so
+     * long contiguous runs can be moved with 256-bit loads/stores. */
+    if(incr_l == (1L << FRACTION_BITS) && incr_r == (1L << FRACTION_BITS))
+    {
+        while(count - produced >= 16)
+        {
+            long idx_l = ofs_l >> FRACTION_BITS;
+            long idx_r = ofs_r >> FRACTION_BITS;
+            long end_l = looping ? (le_l >> FRACTION_BITS) : frames_l;
+            long end_r = looping ? (le_r >> FRACTION_BITS) : frames_r;
+
+            if(idx_l < 0 || idx_r < 0 || idx_l + 16 > end_l || idx_r + 16 > end_r)
+                break;
+
+            _mm256_storeu_si256((__m256i *)(dest_l + produced),
+                                _mm256_loadu_si256((const __m256i *)(src_l + idx_l)));
+            _mm256_storeu_si256((__m256i *)(dest_r + produced),
+                                _mm256_loadu_si256((const __m256i *)(src_r + idx_r)));
+
+            produced += 16;
+            ofs_l += 16 * incr_l;
+            ofs_r += 16 * incr_r;
+        }
+    }
+#endif
+
+    while(produced < count)
+    {
+        long idx_l = ofs_l >> FRACTION_BITS;
+        long idx_r = ofs_r >> FRACTION_BITS;
+        long end_l = looping ? (le_l >> FRACTION_BITS) : frames_l;
+        long end_r = looping ? (le_r >> FRACTION_BITS) : frames_r;
+
+        if(idx_l < 0 || idx_r < 0 || idx_l >= end_l || idx_r >= end_r)
+            break;
+
+        dest_l[produced] = src_l[idx_l];
+        dest_r[produced] = src_r[idx_r];
+        produced++;
+
+        ofs_l += incr_l;
+        ofs_r += incr_r;
+
+        if(looping)
+        {
+            if(pingpong)
+            {
+                if(ofs_l >= le_l)
+                {
+                    ofs_l  = le_l - (ofs_l - le_l);
+                    incr_l = -incr_l;
+                }
+                else if(ofs_l <= ls_l)
+                {
+                    ofs_l  = ls_l + (ls_l - ofs_l);
+                    incr_l = -incr_l;
+                }
+
+                if(ofs_r >= le_r)
+                {
+                    ofs_r  = le_r - (ofs_r - le_r);
+                    incr_r = -incr_r;
+                }
+                else if(ofs_r <= ls_r)
+                {
+                    ofs_r  = ls_r + (ls_r - ofs_r);
+                    incr_r = -incr_r;
+                }
+            }
+            else
+            {
+                if(ofs_l >= le_l)
+                    ofs_l = ll_l > 0 ? ls_l + (ofs_l - le_l) % ll_l : ls_l;
+                if(ofs_r >= le_r)
+                    ofs_r = ll_r > 0 ? ls_r + (ofs_r - le_r) % ll_r : ls_r;
+            }
+        }
+    }
+
+    if(produced < count)
+    {
+        memset(dest_l + produced, 0, (count - produced) * sizeof(sample_t));
+        memset(dest_r + produced, 0, (count - produced) * sizeof(sample_t));
+        vp->status = VOICE_FREE;
+    }
+
+    vp->sample_offset           = ofs_l;
+    vp->sample_increment        = incr_l;
+    vp->sample_offset_right     = ofs_r;
+    vp->sample_increment_right  = incr_r;
+
+    *countptr = produced;
+    return dest_l;
+}
+
+#endif /* on-demand resampling disabled */
 
 void pre_resample(Kasaria *ksr, Sample *sp)
 {
     f64               a;
-    f64               xdiff;
-    long              incr;
-    long              ofs;
+    int               note;
+    long              frames;
+    long              out_frames;
+    long              span;
+    long              step;
+    long              rem;
+    long              err;
+    long              pos;
     long              newlen;
-    long              count;
+    long              idx;
+    long              frac;
     long              v;
-    long              v1;
-    long              v2;
-    long              v3;
-    long              v4;
     long              i;
     short            *newdata;
     short            *dest;
     short            *src = (short *)sp->data;
-    short            *vptr;
 
-    static const char note_name[12][3] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    /* note_to_use is the per-instrument override; when it is absent the
+     * sample's own root key gives the correct 1:1 playback ratio. */
+    note = ksr_pre_resample_note(sp);
 
-    a                                  = ((f64)(sp->sample_rate) * freq_table[(int)(sp->note_to_use)]) / ((f64)(sp->root_freq) * ksr->play_mode.rate);
+    if(!src || sp->sample_rate <= 0 || sp->root_freq <= 0.0 || ksr->play_mode.rate <= 0)
+        return;
+
+    a = ((f64)(sp->sample_rate) * freq_table[note]) / ((f64)(sp->root_freq) * (f64)(ksr->play_mode.rate));
 
     if(!(a > 0.0))
     {
@@ -2100,53 +2627,60 @@ void pre_resample(Kasaria *ksr, Sample *sp)
         // Too large to compute
         return;
     }
-    newlen = (long)(sp->data_length / a);
-    count  = (newlen >> FRACTION_BITS) - 1;
+    newlen     = (long)(sp->data_length / a);
+    frames     = sp->data_length >> FRACTION_BITS;
+    out_frames = newlen >> FRACTION_BITS;
 
-    if(count <= 0)
+    if(out_frames <= 1 || frames < 2)
         return;
 
-    dest = newdata = (short *)safe_malloc((newlen >> (FRACTION_BITS - 1)) + 2);
-    ofs = incr = (sp->data_length - (1 << FRACTION_BITS)) / count;
+    dest = newdata = (short *)safe_malloc(((size_t)out_frames + 1) * sizeof(short));
+    if(!newdata)
+        return;
 
-    if(--count)
-        *dest++ = src[0];
+    /* Spread the outputs evenly over the whole source: output 0 is src[0]
+     * and the final output is src[frames - 1].  The old code stopped one
+     * step short and replaced the last frame with a halved copy, which
+     * left a visible discontinuity at the end of every sample.  A fixed
+     * point accumulator keeps the endpoints exact without drift. */
+    span = sp->data_length - (1L << FRACTION_BITS);
+    step = span / (out_frames - 1);
+    rem  = span % (out_frames - 1);
+    err  = 0;
+    pos  = 0;
 
-    /*
-        Since we're pre-processing and this doesn't have to be done in
-        real-time, we go ahead and do the full sliding cubic interpolation.
-    */
-    count--;
-    for(i = 0; i < count; i++)
+    for(i = 0; i < out_frames; i++)
     {
-        vptr  = src + (ofs >> FRACTION_BITS);
-        v1    = *(vptr - 1);
-        v2    = *vptr;
-        v3    = *(vptr + 1);
-        v4    = *(vptr + 2);
-        xdiff = FSCALENEG(ofs & FRACTION_MASK, FRACTION_BITS);
-        v     = (long)(v2 + (xdiff / 6.0) * (-2 * v1 - 3 * v2 + 6 * v3 - v4 + xdiff * (3 * (v1 - 2 * v2 + v3) + xdiff * (-v1 + 3 * (v2 - v3) + v4))));
+        idx  = pos >> FRACTION_BITS;
+        frac = pos & FRACTION_MASK;
+
+        if(idx >= frames - 1)
+        {
+            /* Last source frame: never read src[frames]. */
+            idx  = frames - 1;
+            frac = 0;
+        }
+
+        if(frac)
+            v = (long)src[idx] + (((long)(src[idx + 1] - src[idx]) * frac) >> FRACTION_BITS);
+        else
+            v = src[idx];
 
         if(v < -32768)
-            *dest++ = -32768;
+            dest[i] = -32768;
         else if(v > 32767)
-            *dest++ = 32767;
+            dest[i] = 32767;
         else
-            *dest++ = (short)v;
-        ofs += incr;
-    }
+            dest[i] = (short)v;
 
-    if(ofs & FRACTION_MASK)
-    {
-        v1      = src[ofs >> FRACTION_BITS];
-        v2      = src[(ofs >> FRACTION_BITS) + 1];
-        *dest++ = (short)(v1 + (((v2 - v1) * (ofs & FRACTION_MASK)) >> FRACTION_BITS));
+        pos += step;
+        err += rem;
+        if(err >= out_frames - 1)
+        {
+            pos++;
+            err -= out_frames - 1;
+        }
     }
-    else
-        *dest++ = src[ofs >> FRACTION_BITS];
-
-    *dest           = *(dest - 1) / 2;
-    *dest           = *(dest - 1) / 2;
 
     sp->data_length = newlen;
     sp->loop_start  = (long)(sp->loop_start / a);

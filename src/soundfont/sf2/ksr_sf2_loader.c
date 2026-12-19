@@ -1800,7 +1800,7 @@ static Instrument *load_from_file(Kasaria *ksr, SFInsts *rec, InstList *ip)
         if(sp->reverb_send >= 0 && sp->reverb_send > inst->reverb_snd)
             inst->reverb_snd = sp->reverb_send;
 
-        if(!ksr->pre_resampling_allowed || !sample->note_to_use || (sample->modes & MODES_LOOPING))
+        if(!ksr->pre_resampling_allowed)
         {
             SF2SampleCacheEntry *found = sf2_sample_cache_find(ksr, tf, sp->start, sp->lowbit, src_rate, src_len, note_to_use, root_key, play_rate, sample->cutoff_freq, sample->resonance);
 
@@ -1820,7 +1820,7 @@ static Instrument *load_from_file(Kasaria *ksr, SFInsts *rec, InstList *ip)
         }
 
         /*
-        if(i > 0 && (!ksr->pre_resampling_allowed || !sample->note_to_use || (sample->modes & MODES_LOOPING)))
+        if(i > 0 && !ksr->pre_resampling_allowed)
         {
             SampleList *sps;
             Sample *found, *s;
@@ -1839,7 +1839,7 @@ static Instrument *load_from_file(Kasaria *ksr, SFInsts *rec, InstList *ip)
                             continue;
                     }
 
-                    if(ksr->pre_resampling_allowed && s->note_to_use && !(s->modes & MODES_LOOPING))
+                    if(ksr->pre_resampling_allowed)
                         continue;
 
                     found = s;
@@ -2073,13 +2073,13 @@ static Instrument *load_from_file(Kasaria *ksr, SFInsts *rec, InstList *ip)
         sf2_apply_static_filter(sample);
 
         // resample it if possible
-        if(ksr->pre_resampling_allowed && sample->note_to_use && !(sample->modes & MODES_LOOPING))
+        if(ksr->pre_resampling_allowed)
             pre_resample(ksr, sample);
 
 #ifdef LOOKUP_HACK
         squash_sample_16to8(sample);
 #endif
-        if(!ksr->pre_resampling_allowed || !sample->note_to_use || (sample->modes & MODES_LOOPING))
+        if(!ksr->pre_resampling_allowed)
             sf2_sample_cache_add(ksr, tf, sp->start, sp->lowbit, src_rate, src_len, note_to_use, root_key, play_rate, sample->cutoff_freq, sample->resonance, sample);
     } // for
 

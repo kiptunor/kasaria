@@ -162,23 +162,38 @@ void select_sample(Kasaria *ksr, int v, Instrument *ip)
     return;
 }
 
+/* Pick the number of stored frames to advance per output frame.  There is no
+ * interpolation at playback time: a pre-resampled Sample was normalised to
+ * ksr_pre_resample_note() when the soundfont was loaded, so playing any other
+ * note is just a different nearest-frame step.  Samples left at their original
+ * rate (pre-resampling disabled) still use the ordinary rate conversion.
+ * 'backwards' keeps bidirectional loops running in reverse. */
+static long playback_step(Kasaria *ksr, const Sample *sp, long frequency, int backwards)
+{
+    f64  ratio;
+    long step;
+
+    if(sp->sample_rate > 0 && sp->root_freq > 0.0 && ksr->play_mode.rate > 0)
+        ratio = ((f64)sp->sample_rate * (f64)frequency) /
+                ((f64)sp->root_freq * (f64)ksr->play_mode.rate);
+    else
+        ratio = (f64)frequency / (f64)freq_table[ksr_pre_resample_note(sp)];
+
+    if(!(ratio > 0.0))
+        return backwards ? -1 : 1;
+
+    step = (long)FSCALE(ratio, FRACTION_BITS);
+    if(step < 1)
+        step = 1;
+    else if(step > (8L << FRACTION_BITS))
+        step = 8L << FRACTION_BITS;
+
+    return backwards ? -step : step;
+}
+
 void recompute_freq(Kasaria *ksr, int v)
 {
-    int sign = (ksr->voice[v].sample_increment < 0); // for bidirectional loops
-    int pb   = ksr->channel[ksr->voice[v].channel].pitchbend;
-    f64 a;
-
-    if(!ksr->voice[v].sample->sample_rate && !ksr->voice[v].sample_right)
-        return;
-
-    if(ksr->voice[v].vibrato_control_ratio)
-    {
-        // This instrument has vibrato. Invalidate any precomputed sample_increments.
-
-        int i = VIBRATO_SAMPLE_INCREMENTS;
-        while(i--)
-            ksr->voice[v].vibrato_sample_increment[i] = 0;
-    }
+    int pb = ksr->channel[ksr->voice[v].channel].pitchbend;
 
     if(pb == 0x2000 || pb < 0 || pb > 0x3FFF)
         ksr->voice[v].frequency = ksr->voice[v].orig_frequency;
@@ -215,40 +230,27 @@ void recompute_freq(Kasaria *ksr, int v)
         }
     }
 
-    if(ksr->voice[v].sample->sample_rate)
-        a = FSCALE(((f64)(ksr->voice[v].sample->sample_rate) * (f64)(ksr->voice[v].frequency)) / ((f64)(ksr->voice[v].sample->root_freq) * (f64)(ksr->play_mode.rate)), FRACTION_BITS);
-    else
-        a = (1 << FRACTION_BITS); // pre-resampled data plays back one frame per output frame
+    /* Pitch bend, coarse tuning and the played key all end up in
+     * 'frequency'; turn that into a nearest-frame step through the stored
+     * (pre-resampled) data.  The old vibrato increment table is no longer
+     * consulted - playback never interpolates. */
+    if(!ksr->voice[v].sample)
+        return;
 
-    if(sign)
-        a = -a; // need to preserve the loop direction
-
-    f64 base                       = ksr->voice[v].sample->sample_rate ? FSCALE(((f64)(ksr->voice[v].sample->sample_rate) * (f64)(ksr->voice[v].frequency)) / ((f64)(ksr->voice[v].sample->root_freq) * (f64)(ksr->play_mode.rate)), FRACTION_BITS) : (f64)(1 << FRACTION_BITS);
-
-    a                              = sign ? -base : base; // need to preserve the loop direction
-
-
-    ksr->voice[v].sample_increment = (long)(a);
-
-    if(ksr->voice[v].sample_right)
     {
-        int signr = (ksr->voice[v].sample_increment_right < 0);
-        f64 ar;
+        Sample *sp = ksr->voice[v].sample;
+        long   incr = playback_step(ksr, sp, ksr->voice[v].frequency,
+                                    ksr->voice[v].sample_increment < 0);
 
-        if(ksr->voice[v].sample_right->sample_rate)
+        ksr->voice[v].sample_increment = incr;
+
+        if(ksr->voice[v].sample_right)
         {
-            if(ksr->voice[v].sample->sample_rate)
-                ar = base * ((f64)(ksr->voice[v].sample_right->sample_rate) / (f64)(ksr->voice[v].sample->sample_rate));
-            else
-                ar = FSCALE(((f64)(ksr->voice[v].sample_right->sample_rate) * (f64)(ksr->voice[v].frequency)) / ((f64)(ksr->voice[v].sample_right->root_freq) * (f64)(ksr->play_mode.rate)), FRACTION_BITS);
+            int backwards = (ksr->voice[v].sample_increment_right < 0) || (incr < 0);
+            ksr->voice[v].sample_increment_right =
+                playback_step(ksr, ksr->voice[v].sample_right,
+                              ksr->voice[v].frequency, backwards);
         }
-        else
-            ar = (f64)(1 << FRACTION_BITS); // pre-resampled
-
-        if(signr || sign)
-            ar = -ar;
-
-        ksr->voice[v].sample_increment_right = (long)(ar);
     }
 }
 
@@ -941,7 +943,7 @@ void finish_note(Kasaria *ksr, int i)
     }
     else
     {
-        // Set status to OFF so resample_voice() will let this voice out
+        // Set status to OFF so the frame fetcher will let this voice out
         // of its loop, if any. In any case, this voice dies when it
         // hits the end of its data (ofs>=data_length).
         ksr->voice[i].status = VOICE_OFF;
