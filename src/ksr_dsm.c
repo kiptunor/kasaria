@@ -23,8 +23,60 @@ Direct Sample Mixing (Requires pre-resampling to be performed at soundfont loadi
 
 */
 
-
 #include "ksr_internal.h"
+
+#if defined(__AVX2__) && !defined(LOOKUP_HACK)
+    #define KSR_DSM_SIMD 1
+    #include <immintrin.h>
+    #define DSM_BLOCK 8
+    #define KSR_DSM_MAX_INCR (1L << 27)
+    #define KSR_DSM_MAX_IDX  0x7F000000L
+    #define KSR_DSM_MIN_IDX  (-0x7F000000L)
+    static inline int dsm_block_ok(long ofs, long incr, long lim, long data_len)
+    {
+        if (incr <= 0 || incr > KSR_DSM_MAX_INCR || ofs < 0)
+            return 0;
+        if (ofs + (long)DSM_BLOCK * incr >= lim)
+            return 0;
+    
+        long base = ofs >> FRACTION_BITS;
+        if (base > KSR_DSM_MAX_IDX || base < KSR_DSM_MIN_IDX)
+            return 0;
+    
+        long hi = (ofs + (long)(DSM_BLOCK - 1) * incr) >> FRACTION_BITS;
+        if (hi + 1 >= (data_len >> FRACTION_BITS))
+            return 0;
+    
+        return 1;
+    }
+    
+    static inline void dsm_block8(long ofs, long incr, const sample_t *__restrict src, sample_t *__restrict dest)
+    {
+        long    base = ofs >> FRACTION_BITS;
+        int32_t lo   = (int32_t)(ofs & FRACTION_MASK);
+        int32_t inc  = (int32_t)incr;
+    
+        __m256i kv   = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+        __m256i t    = _mm256_add_epi32(_mm256_set1_epi32(lo), _mm256_mullo_epi32(kv, _mm256_set1_epi32(inc)));
+        __m256i q    = _mm256_srai_epi32(t, FRACTION_BITS);
+        __m256i frac = _mm256_and_si256(t, _mm256_set1_epi32((int)FRACTION_MASK));
+        __m256i idx  = _mm256_add_epi32(_mm256_set1_epi32((int32_t)base), q);
+    
+        __m256i g    = _mm256_i32gather_epi32((const int *)src, idx, 2);
+        __m256i v1   = _mm256_srai_epi32(_mm256_slli_epi32(g, 16), 16);
+        __m256i v2   = _mm256_srai_epi32(g, 16);
+    
+        __m256i d    = _mm256_mullo_epi32(_mm256_sub_epi32(v2, v1), frac);
+        d            = _mm256_add_epi32(_mm256_srai_epi32(d, FRACTION_BITS), v1);
+    
+        _mm_storeu_si128((__m128i *)dest, _mm_packs_epi32(_mm256_castsi256_si128(d), _mm256_extracti128_si256(d, 1)));
+    }
+#else
+    #define KSR_DSM_SIMD 0
+#endif
+
+
+
 
 
 
@@ -161,6 +213,15 @@ sample_t *mix_sample_voice(Kasaria *ksr, int v, long *countptr)
         
         return ksr->resample_buffer;
     }
+
+#if KSR_DSM_SIMD
+    while((count - i) >= DSM_BLOCK && dsm_block_ok(ofs, incr, max_idx << FRACTION_BITS, end))
+    {
+        dsm_block8(ofs, incr, src, &dest[i]);
+        ofs += (long)DSM_BLOCK * incr;
+        i   += DSM_BLOCK;
+    }
+#endif
 
     for(i = 0; i < count; i++)
     {
@@ -336,6 +397,15 @@ sample_t *mix_sample_voice_right(Kasaria *ksr, int v, long *countptr)
         
         return ksr->resample_buffer_right;
     }
+
+#if KSR_DSM_SIMD
+    while((count - i) >= DSM_BLOCK && dsm_block_ok(ofs, incr, max_idx << FRACTION_BITS, end))
+    {
+        dsm_block8(ofs, incr, src, &dest[i]);
+        ofs += (long)DSM_BLOCK * incr;
+        i   += DSM_BLOCK;
+    }
+#endif
 
     for(i = 0; i < count; i++)
     {
