@@ -168,9 +168,6 @@ void recompute_freq(Kasaria *ksr, int v)
     int pb   = ksr->channel[ksr->voice[v].channel].pitchbend;
     f64 a;
 
-    if(!ksr->voice[v].sample->sample_rate && !ksr->voice[v].sample_right)
-        return;
-
     if(ksr->voice[v].vibrato_control_ratio)
     {
         // This instrument has vibrato. Invalidate any precomputed sample_increments.
@@ -216,19 +213,19 @@ void recompute_freq(Kasaria *ksr, int v)
     }
 
     if(ksr->voice[v].sample->sample_rate)
-        a = FSCALE(((f64)(ksr->voice[v].sample->sample_rate) * (f64)(ksr->voice[v].frequency)) / ((f64)(ksr->voice[v].sample->root_freq) * (f64)(ksr->play_mode.rate)), FRACTION_BITS);
+        a = FSCALE(((f64)(ksr->voice[v].sample->sample_rate) * (f64)(ksr->voice[v].frequency)) /
+                   ((f64)(ksr->voice[v].sample->root_freq) * (f64)(ksr->play_mode.rate)),
+                   FRACTION_BITS);
     else
-        a = (1 << FRACTION_BITS); // pre-resampled data plays back one frame per output frame
+        /* Pre-resampled data is already at output rate for root_freq.
+         * Keep pitch by scaling increment with frequency/root_freq. */
+        a = FSCALE((f64)(ksr->voice[v].frequency) / (f64)(ksr->voice[v].sample->root_freq), FRACTION_BITS);
 
     if(sign)
         a = -a; // need to preserve the loop direction
 
-    f64 base                       = ksr->voice[v].sample->sample_rate ? FSCALE(((f64)(ksr->voice[v].sample->sample_rate) * (f64)(ksr->voice[v].frequency)) / ((f64)(ksr->voice[v].sample->root_freq) * (f64)(ksr->play_mode.rate)), FRACTION_BITS) : (f64)(1 << FRACTION_BITS);
-
-    a                              = sign ? -base : base; // need to preserve the loop direction
-
-
-    ksr->voice[v].sample_increment = (long)(a);
+    ksr->voice[v].sample_increment = (long)a;
+    f64 base = fabs(a); /* positive base increment */
 
     if(ksr->voice[v].sample_right)
     {
@@ -240,15 +237,19 @@ void recompute_freq(Kasaria *ksr, int v)
             if(ksr->voice[v].sample->sample_rate)
                 ar = base * ((f64)(ksr->voice[v].sample_right->sample_rate) / (f64)(ksr->voice[v].sample->sample_rate));
             else
-                ar = FSCALE(((f64)(ksr->voice[v].sample_right->sample_rate) * (f64)(ksr->voice[v].frequency)) / ((f64)(ksr->voice[v].sample_right->root_freq) * (f64)(ksr->play_mode.rate)), FRACTION_BITS);
+                ar = FSCALE(((f64)(ksr->voice[v].sample_right->sample_rate) * (f64)(ksr->voice[v].frequency)) /
+                            ((f64)(ksr->voice[v].sample_right->root_freq) * (f64)(ksr->play_mode.rate)),
+                            FRACTION_BITS);
         }
         else
-            ar = (f64)(1 << FRACTION_BITS); // pre-resampled
+            ar = FSCALE((f64)(ksr->voice[v].frequency) / (f64)(ksr->voice[v].sample_right->root_freq), FRACTION_BITS);
 
         if(signr || sign)
-            ar = -ar;
+            ar = -fabs(ar);
+        else
+            ar = fabs(ar);
 
-        ksr->voice[v].sample_increment_right = (long)(ar);
+        ksr->voice[v].sample_increment_right = (long)ar;
     }
 }
 
