@@ -1023,6 +1023,9 @@ struct Kasaria
 void pre_resample_drum(Kasaria *ksr, Sample *sp);
 void pre_resample_melodic(Kasaria *ksr, Sample *sp);
 
+sample_t *mix_sample_voice(Kasaria *ksr, int v, long *countptr);
+sample_t *mix_sample_voice_right(Kasaria *ksr, int v, long *countptr);
+
 extern f32 cb_to_amp_table[961];
 
 
@@ -1071,7 +1074,8 @@ void        compute_sample_increment(Kasaria *ksr, long tempo, long divisions);
 // ------------- Resampling functions (ksr_resample.c) -------------
 sample_t   *resample_voice(Kasaria *tm, int v, long *countptr);
 sample_t   *resample_voice_right(Kasaria *tm, int v, long *countptr);
-sample_t   *resample_voice_stereo(Kasaria *tm, int v, long *countptr);
+// sample_t   *resample_voice_stereo(Kasaria *tm, int v, long *countptr);
+sample_t *mix_stereo_voice_samples(Kasaria *ksr, int v, long *countptr);
 void        pre_resample(Kasaria *tm, Sample *sp);
 
 

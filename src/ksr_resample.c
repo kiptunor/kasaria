@@ -250,9 +250,9 @@ static sample_t *rs_plain(Kasaria *ksr, int v, long *countptr)
 
 #else // PRECALC_LOOPS
     #if KSR_RESAMPLE_SIMD
-    /* Fast path: eight output samples per AVX2 iteration.  The block is only
-     * used while it stays completely inside the sample data, so the scalar
-     * tail below keeps the exact same *countptr semantics as before. */
+    // Fast path: eight output samples per AVX2 iteration.  The block is only
+    // used while it stays completely inside the sample data, so the scalar
+    // tail below keeps the exact same *countptr semantics as before.
     while(count >= RESAMPLE_BLOCK && rs_block_ok(ofs, incr, le, le))
     {
         rs_block8(ofs, incr, src, dest);
@@ -300,12 +300,12 @@ static sample_t *rs_loop(Kasaria *ksr, Voice *vp, long count)
         return dest;
     }
 
-    /* Fold the offset and increment modulo the loop length once, up front.
-     * Wrapped positions are taken modulo ll, so using incr % ll is exact,
-     * yet it lets the per-sample wrap below stay a single subtraction.
-     * (An integer division per sample is far too costly for short loops /
-     * heavily pitch-shifted voices, e.g. layered zones played far from their
-     * root key, and the old ofs -= ll could walk out of the buffer there.) */
+    // Fold the offset and increment modulo the loop length once, up front.
+    // Wrapped positions are taken modulo ll, so using incr % ll is exact,
+    // yet it lets the per-sample wrap below stay a single subtraction.
+    // (An integer division per sample is far too costly for short loops /
+    // heavily pitch-shifted voices, e.g. layered zones played far from their
+    // root key, and the old ofs -= ll could walk out of the buffer there.)
     if(ll > 0)
     {
         if(ofs >= le)
@@ -327,7 +327,7 @@ static sample_t *rs_loop(Kasaria *ksr, Voice *vp, long count)
 
     while(count)
     {
-        /* ofs is < le at loop top; keep it that way after the inner step. */
+        // ofs is < le at loop top; keep it that way after the inner step.
         if(ofs >= le)
         {
             if(ll > 0)
@@ -365,9 +365,9 @@ static sample_t *rs_loop(Kasaria *ksr, Voice *vp, long count)
     }
 #else
     #if KSR_RESAMPLE_SIMD
-    /* Fast path: eight output samples per AVX2 iteration.  The block is only
-     * used while it stays completely inside the loop region, so the scalar
-     * tail below keeps the exact same wrap-around behaviour as before. */
+    // Fast path: eight output samples per AVX2 iteration.  The block is only
+    // used while it stays completely inside the loop region, so the scalar
+    // tail below keeps the exact same wrap-around behaviour as before.
     while(count >= RESAMPLE_BLOCK && rs_block_ok(ofs, incr, le, vp->sample->data_length))
     {
         rs_block8(ofs, incr, src, dest);
@@ -411,11 +411,11 @@ static sample_t *rs_bidir(Kasaria *ksr, Voice *vp, long count)
 
     if(ofs <= ls)
     {
-        /*
-            NOTE: Assumes that incr > 0, which is NOT always the case
-            when doing bidirectional looping.  I have yet to see a case
-            where both ofs <= ls AND incr < 0, however.
-        */
+        
+        // NOTE: Assumes that incr > 0, which is NOT always the case
+        // when doing bidirectional looping.  I have yet to see a case
+        // where both ofs <= ls AND incr < 0, however.
+        
         i = (ls - ofs) / incr + 1;
         if(i > count)
         {
@@ -457,9 +457,9 @@ static sample_t *rs_bidir(Kasaria *ksr, Voice *vp, long count)
             count -= i;
 
     #if KSR_RESAMPLE_SIMD
-        /* Only the forward direction is vectorised; the ping-pong turnaround
-         * changes the increment in the middle of the loop, so the backwards
-         * half stays on the scalar path. */
+        // Only the forward direction is vectorised; the ping-pong turnaround
+        // changes the increment in the middle of the loop, so the backwards
+        // half stays on the scalar path.
         if(incr > 0)
         {
             while(i >= RESAMPLE_BLOCK && rs_block_ok(ofs, incr, le, vp->sample->data_length))
@@ -860,108 +860,6 @@ static sample_t *rs_vib_bidir(Kasaria *ksr, Voice *vp, long count)
     vp->vibrato_control_counter = cc;
     vp->sample_increment        = incr;
     vp->sample_offset           = ofs; // Update offset
-
-    return ksr->resample_buffer;
-}
-
-sample_t *resample_voice(Kasaria *ksr, int v, long *countptr)
-{
-    Voice    *vp   = &ksr->voice[v];
-    sample_t *src  = vp->sample->data;
-    sample_t *dest = ksr->resample_buffer;
-    long      ofs  = vp->sample_offset;
-    long      incr = vp->sample_increment;
-    long      end  = vp->sample->data_length;
-    long      count = *countptr;
-    long      i;
-    int       looping;
-
-    if(!src || count <= 0)
-    {
-        *countptr = 0;
-        return ksr->resample_buffer;
-    }
-
-    /* Pre-resampled path only: samples are rate-normalized at load time.
-     * Pitch is preserved via sample_increment (computed from note/root_freq). */
-    if(incr == 0)
-        incr = (1L << FRACTION_BITS);
-
-    looping = (vp->sample->modes & MODES_LOOPING) &&
-              ((vp->sample->modes & MODES_ENVELOPE) || (vp->status == VOICE_ON || vp->status == VOICE_SUSTAINED));
-
-    if(looping)
-    {
-        long le = vp->sample->loop_end;
-        long ls = vp->sample->loop_start;
-        long ll = le - ls;
-        int  pingpong = (vp->sample->modes & MODES_PINGPONG) != 0;
-
-        if(ll <= 0 || le <= 0)
-        {
-            vp->status = VOICE_FREE;
-            *countptr = 0;
-            return ksr->resample_buffer;
-        }
-
-        for(i = 0; i < count; i++)
-        {
-            if(pingpong)
-            {
-                if(incr > 0)
-                {
-                    while(ofs >= le) { ofs = le - (ofs - le) - 1; incr = -incr; if(ofs < ls) { ofs = ls; break; } }
-                }
-                else
-                {
-                    while(ofs < ls) { ofs = ls + (ls - ofs); incr = -incr; if(ofs >= le) { ofs = le - 1; break; } }
-                }
-            }
-            else
-            {
-                if(ofs >= le)
-                {
-                    ofs = ls + ((ofs - le) % ll);
-                }
-                if(ofs < ls)
-                    ofs = ls;
-            }
-
-            {
-                long idx = ofs >> FRACTION_BITS;
-                long max_idx = (end >> FRACTION_BITS) - 1;
-                if(idx < 0) idx = 0;
-                if(idx > max_idx) idx = max_idx;
-                dest[i] = src[idx];
-            }
-            ofs += incr;
-        }
-
-        vp->sample_offset = ofs;
-        vp->sample_increment = incr;
-        return ksr->resample_buffer;
-    }
-
-    for(i = 0; i < count; i++)
-    {
-        long idx = ofs >> FRACTION_BITS;
-        long max_idx = (end >> FRACTION_BITS) - 1;
-        if(idx < 0 || idx >= max_idx)
-            break;
-        dest[i] = src[idx];
-        ofs += incr;
-    }
-
-    if(i < count)
-    {
-        /* reached end */
-        vp->status = VOICE_FREE;
-        *countptr = i;
-    }
-    else
-    {
-        vp->sample_offset = ofs;
-    }
 
     return ksr->resample_buffer;
 }
@@ -1550,108 +1448,6 @@ static sample_t *rs_vib_bidir_right(Kasaria *ksr, Voice *vp, long count)
     return ksr->resample_buffer_right;
 }
 
-sample_t *resample_voice_right(Kasaria *ksr, int v, long *countptr)
-{
-    Voice    *vp   = &ksr->voice[v];
-    sample_t *src;
-    sample_t *dest = ksr->resample_buffer_right;
-    long      ofs;
-    long      incr;
-    long      end;
-    long      count = *countptr;
-    long      i;
-    int       looping;
-
-    if(!vp->sample_right)
-    {
-        memset(ksr->resample_buffer_right, 0, *countptr * sizeof(sample_t));
-        return ksr->resample_buffer_right;
-    }
-
-    src  = vp->sample_right->data;
-    ofs  = vp->sample_offset_right;
-    incr = vp->sample_increment_right;
-    end  = vp->sample_right->data_length;
-
-    if(!src || count <= 0)
-    {
-        *countptr = 0;
-        return ksr->resample_buffer_right;
-    }
-
-    if(incr == 0)
-        incr = (1L << FRACTION_BITS);
-
-    looping = (vp->sample_right->modes & MODES_LOOPING) &&
-              ((vp->sample_right->modes & MODES_ENVELOPE) || (vp->status == VOICE_ON || vp->status == VOICE_SUSTAINED));
-
-    if(looping)
-    {
-        long le = vp->sample_right->loop_end;
-        long ls = vp->sample_right->loop_start;
-        long ll = le - ls;
-        int  pingpong = (vp->sample_right->modes & MODES_PINGPONG) != 0;
-
-        if(ll <= 0 || le <= 0)
-        {
-            *countptr = 0;
-            return ksr->resample_buffer_right;
-        }
-
-        for(i = 0; i < count; i++)
-        {
-            if(pingpong)
-            {
-                if(incr > 0)
-                {
-                    while(ofs >= le) { ofs = le - (ofs - le) - 1; incr = -incr; if(ofs < ls) { ofs = ls; break; } }
-                }
-                else
-                {
-                    while(ofs < ls) { ofs = ls + (ls - ofs); incr = -incr; if(ofs >= le) { ofs = le - 1; break; } }
-                }
-            }
-            else
-            {
-                if(ofs >= le)
-                    ofs = ls + ((ofs - le) % ll);
-                if(ofs < ls)
-                    ofs = ls;
-            }
-
-            {
-                long idx = ofs >> FRACTION_BITS;
-                long max_idx = (end >> FRACTION_BITS) - 1;
-                if(idx < 0) idx = 0;
-                if(idx > max_idx) idx = max_idx;
-                dest[i] = src[idx];
-            }
-            ofs += incr;
-        }
-
-        vp->sample_offset_right = ofs;
-        vp->sample_increment_right = incr;
-        return ksr->resample_buffer_right;
-    }
-
-    for(i = 0; i < count; i++)
-    {
-        long idx = ofs >> FRACTION_BITS;
-        long max_idx = (end >> FRACTION_BITS) - 1;
-        if(idx < 0 || idx >= max_idx)
-            break;
-        dest[i] = src[idx];
-        ofs += incr;
-    }
-
-    if(i < count)
-        *countptr = i;
-    else
-        vp->sample_offset_right = ofs;
-
-    return ksr->resample_buffer_right;
-}
-
 static sample_t *rs_vib_loop_stereo_combined(Kasaria *ksr, Voice *vp, long count)
 {
     sample_t  v1l, v2l, v1r, v2r;
@@ -2125,7 +1921,8 @@ static sample_t *rs_vib_bidir_stereo_combined(Kasaria *ksr, Voice *vp, long coun
     return ksr->resample_buffer;
 }
 
-sample_t *resample_voice_stereo(Kasaria *ksr, int v, long *countptr)
+//sample_t *resample_voice_stereo(Kasaria *ksr, int v, long *countptr)
+sample_t *mix_stereo_voice_samples(Kasaria *ksr, int v, long *countptr)
 {
     Voice    *vp = &ksr->voice[v];
     long      c_left  = *countptr;
@@ -2134,12 +1931,13 @@ sample_t *resample_voice_stereo(Kasaria *ksr, int v, long *countptr)
     sample_t *sp_r;
     long      n;
 
+    // The stuff below is mostly temporary, I shall keep the on demand resampling (???)
     if(!vp->sample_right)
-        return resample_voice(ksr, v, countptr);
+        return mix_sample_voice(ksr, v, countptr);
 
-    sp_l    = resample_voice(ksr, v, &c_left);
+    sp_l    = mix_sample_voice(ksr, v, &c_left);
     c_right = c_left;
-    sp_r    = resample_voice_right(ksr, v, &c_right);
+    sp_r    = mix_sample_voice_right(ksr, v, &c_right);
     n       = (c_left < c_right) ? c_left : c_right;
 
     if(n > 0 && sp_r != ksr->resample_buffer_right)

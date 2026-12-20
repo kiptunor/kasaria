@@ -905,7 +905,7 @@ void mix_voice(Kasaria *ksr, f32 *buf, int v, long c)
         if(c >= MAX_DIE_TIME)
             c = MAX_DIE_TIME;
 
-        sp = resample_voice_stereo(ksr, v, &c);
+        sp = mix_stereo_voice_samples(ksr, v, &c);
 
         if(c > 0)
             ramp_out(ksr, sp, buf, v, c);
@@ -917,11 +917,12 @@ void mix_voice(Kasaria *ksr, f32 *buf, int v, long c)
         if(vp->sample_right)
         {
             long cst = c;
-            sp       = resample_voice_stereo(ksr, v, &cst);
+            sp       = mix_stereo_voice_samples(ksr, v, &cst);
             c        = cst;
         }
         else
-            sp = resample_voice(ksr, v, &c);
+            //sp = resample_voice(ksr, v, &c);
+            sp = mix_sample_voice(ksr, v, &c);
 
         if(ksr->play_mode.encoding & PE_MONO)
         {
