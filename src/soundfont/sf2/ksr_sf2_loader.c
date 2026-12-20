@@ -2073,8 +2073,8 @@ static Instrument *load_from_file(Kasaria *ksr, SFInsts *rec, InstList *ip)
         sf2_apply_static_filter(sample);
 
         // resample it if possible
-        if(ksr->pre_resampling_allowed && sample->note_to_use && !(sample->modes & MODES_LOOPING))
-            pre_resample(ksr, sample);
+        // if(ksr->pre_resampling_allowed && sample->note_to_use && !(sample->modes & MODES_LOOPING))
+        //     pre_resample(ksr, sample);
 
 #ifdef LOOKUP_HACK
         squash_sample_16to8(sample);

@@ -1020,6 +1020,8 @@ struct Kasaria
     bool               prerender_thread_valid;
 };
 
+void pre_resample_drum(Kasaria *ksr, Sample *sp);
+void pre_resample_melodic(Kasaria *ksr, Sample *sp);
 
 extern f32 cb_to_amp_table[961];
 

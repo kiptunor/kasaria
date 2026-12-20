@@ -267,6 +267,67 @@ void free_instruments(Instrument *ip)
     free(ip);
 }
 
+static void pre_resample_instrument(Kasaria *ksr, Instrument *ip)
+{
+    if(!ksr || !ip || !ksr->pre_resampling_allowed)
+            return;
+    
+    for(int s = 0; s < ip->samples; s++)
+    {
+        Sample *sp = &ip->sample[s];
+        bool duplicate = false;
+
+        if(!sp->data || sp->data_length <= 0 || sp->sample_rate <= 0 || sp->root_freq <= 0)
+            continue;
+
+        for(int prev = 0; prev < s; prev++)
+        {
+            if(ip->sample[prev].data == sp->data)
+            {
+                duplicate = true;
+                break;
+            }
+        }
+
+        if(!duplicate)
+            pre_resample(ksr, sp);
+    }
+}
+
+static void pre_resample_sf2_instrument(Kasaria *ksr, Instrument *inst, bool is_drum)
+{
+    int i, prev;
+
+    if (!ksr || !inst || !ksr->pre_resampling_allowed)
+        return;
+
+    for (i = 0; i < inst->samples; i++)
+    {
+        Sample *sp = &inst->sample[i];
+        bool duplicate = false;
+
+        if (!sp->data || sp->data_length <= 0 || sp->sample_rate <= 0 || sp->root_freq <= 0)
+            continue;
+
+        for (prev = 0; prev < i; prev++)
+        {
+            if (inst->sample[prev].data == sp->data)
+            {
+                duplicate = true;
+                break;
+            }
+        }
+
+        if (duplicate)
+            continue;
+
+        if (is_drum)
+            pre_resample_drum(ksr, sp);
+        else
+            pre_resample_melodic(ksr, sp);
+    }
+}
+
 int load_soundfont_presets(Kasaria *ksr, int active_presets, bool perc_bank)
 {
     int         i, bank, program;
@@ -295,6 +356,16 @@ int load_soundfont_presets(Kasaria *ksr, int active_presets, bool perc_bank)
                 continue;
 
             inst = sndfont_load_instrument(ksr, bank, program);
+            //log_trace("note_to_use: %d | root_key: %d | root_freq: %d | sample_rate: %d | low_key: %d | high_key: %d", inst->sample->note_to_use, inst->sample->root_key, inst->sample->root_freq, inst->sample->sample_rate, inst->sample->low_key, inst->sample->high_key);
+            if (inst->samples > 0)
+            {
+                Sample *s0 = &inst->sample[0];
+                log_trace("drum bank=%d prog=%d note=%d root=%d rfreq=%d rate=%d keys=%d..%d len=%ld",
+                          bank, program, (int)(unsigned char)s0->note_to_use,
+                          (int)(unsigned char)s0->root_key, s0->root_freq,
+                          s0->sample_rate, s0->low_key, s0->high_key, s0->data_length);
+            }
+            pre_resample_sf2_instrument(ksr, inst, true);
 
             if(!inst)
             {
@@ -337,6 +408,16 @@ int load_soundfont_presets(Kasaria *ksr, int active_presets, bool perc_bank)
             continue;
 
         inst = sndfont_load_instrument(ksr, bank, program);
+        if (inst->samples > 0)
+        {
+            Sample *s0 = &inst->sample[0];
+            log_trace("drum bank=%d prog=%d note=%d root=%d rfreq=%d rate=%d keys=%d..%d len=%ld",
+                      bank, program, (int)(unsigned char)s0->note_to_use,
+                      (int)(unsigned char)s0->root_key, s0->root_freq,
+                      s0->sample_rate, s0->low_key, s0->high_key, s0->data_length);
+        }
+        //pre_resample_instrument(ksr, inst);
+        pre_resample_sf2_instrument(ksr, inst, false);
 
         if(inst)
         {
